@@ -15,11 +15,7 @@ import {
 import { Button } from '../common/Button';
 import { Select, type SelectBadgeTone, type SelectOption } from '../common/Select';
 import { Slider } from '../common/Slider';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '../ui/collapsible';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
 import { Textarea } from '../ui/textarea';
 import { useAudioProgress, useWaveform } from '../../audioWave';
 import { clock, pad } from '../../utils/format';

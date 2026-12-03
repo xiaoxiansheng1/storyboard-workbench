@@ -1,8 +1,8 @@
 import { pruneAssets, saveAsset } from './assets.mjs';
 import { audioPeaks, probeAudio } from './video.mjs';
+import { createNodeJobQueue } from './job-queue.mjs';
 import { emptyAudioRun } from './audio.mjs';
 import { roundTo } from './utils/num.mjs';
-import { messageOf } from './utils/message.mjs';
 import { isRetryable } from './utils/retry.mjs';
 
 const FATAL_AUDIO =
@@ -46,11 +46,26 @@ export function createAudioJobs({
   getVoice,
   retryDelayMs = 1200,
 }) {
-  const queue = [];
-  const queued = new Set();
-  const running = new Map();
-  let active = 0;
-  let closed = false;
+  function concurrencyLimit(provider) {
+    if (config.audio?.concurrency === 0) return 0;
+    if (provider?.name === 'volcengine') {
+      return Math.max(1, Math.min(8, Number(config.audio?.volcengine?.concurrency) || 3));
+    }
+    return Math.max(1, Math.min(4, Number(config.audio?.concurrency) || 1));
+  }
+
+  function emit(node) {
+    if (queue.isClosed()) return;
+    broadcast({ type: 'audio-run', projectId, nodeId: node.id, run: node.data.run });
+  }
+
+  const queue = createNodeJobQueue({
+    store,
+    limit: (nextJob) => concurrencyLimit(nextJob?.provider || getProvider()),
+    emit,
+    execute: runExecute,
+    logTag: '[audio]',
+  });
 
   function signatureFor(node, voice, provider) {
     if (typeof provider?.signatureFor === 'function') {
@@ -71,11 +86,6 @@ export function createAudioJobs({
     }
   }
 
-  function emit(node) {
-    if (closed) return;
-    broadcast({ type: 'audio-run', projectId, nodeId: node.id, run: node.data.run });
-  }
-
   function isSatisfied(node, voice, provider) {
     const run = node.data.run;
     return (
@@ -87,7 +97,7 @@ export function createAudioJobs({
   }
 
   function enqueue(nodeIds, options = {}) {
-    if (closed) return { queued: 0, skipped: nodeIds.length };
+    if (queue.isClosed()) return { queued: 0, skipped: nodeIds.length };
     const voice = getVoice();
     const provider = getProvider();
     const force = Boolean(options.force);
@@ -108,7 +118,7 @@ export function createAudioJobs({
         skipped += 1;
         continue;
       }
-      if (running.has(id) || queued.has(id) || node.data.run.status === 'running') {
+      if (queue.busy(id) || node.data.run.status === 'running') {
         skipped += 1;
         continue;
       }
@@ -122,69 +132,17 @@ export function createAudioJobs({
 
     let queuedCount = 0;
     for (const node of eligible) {
-      const run = node.data.run;
-      run.status = 'queued';
-      run.error = null;
-      run.progress = { done: 0, total: 1 };
-      run.updatedAt = new Date().toISOString();
-      queued.add(node.id);
-      queue.push({ nodeId: node.id, force, provider, cancelled: false, controller: new AbortController() });
+      queue.markQueued(node, 1, { force, provider });
       queuedCount += 1;
-      emit(node);
     }
 
     store.save();
-    pump();
+    queue.pump();
     return { queued: queuedCount, skipped };
   }
 
-  function concurrencyLimit(provider) {
-    if (config.audio?.concurrency === 0) return 0;
-    if (provider?.name === 'volcengine') {
-      return Math.max(1, Math.min(8, Number(config.audio?.volcengine?.concurrency) || 3));
-    }
-    return Math.max(1, Math.min(4, Number(config.audio?.concurrency) || 1));
-  }
-
-  function pump() {
-    if (closed) return;
-    while (queue.length && active < concurrencyLimit(queue[0]?.provider)) {
-      const job = queue.shift();
-      queued.delete(job.nodeId);
-      running.set(job.nodeId, job);
-      active += 1;
-      execute(job)
-        .catch((error) => {
-          if (closed) return;
-          const node = store.node(job.nodeId);
-          if (!node) return;
-          if (job.cancelled) {
-            node.data.run.status = node.data.run.candidates.length ? 'done' : 'idle';
-            node.data.run.error = null;
-            node.data.run.progress = null;
-            node.data.run.updatedAt = new Date().toISOString();
-            store.save();
-            emit(node);
-            return;
-          }
-          node.data.run.status = 'error';
-          node.data.run.error = messageOf(error);
-          node.data.run.progress = null;
-          node.data.run.updatedAt = new Date().toISOString();
-          store.save();
-          emit(node);
-          console.error(`[audio] ${job.nodeId} 失败:`, error?.message || error);
-        })
-        .finally(() => {
-          running.delete(job.nodeId);
-          active -= 1;
-          pump();
-        });
-    }
-  }
-
-  async function execute(job) {
-    if (closed) throw new Error('项目已删除');
+  async function runExecute(job) {
+    if (queue.isClosed()) throw new Error('项目已删除');
     const node = store.node(job.nodeId);
     if (!node) return;
     const data = node.data;
@@ -202,12 +160,7 @@ export function createAudioJobs({
     }
     run.textHash = data.textHash;
     run.signature = signatureFor(node, voice, job.provider);
-    run.status = 'running';
-    run.error = null;
-    run.progress = { done: 0, total: 1 };
-    run.updatedAt = new Date().toISOString();
-    store.save();
-    emit(node);
+    queue.settle(node, { status: 'running', progress: { done: 0, total: 1 } });
 
     let result;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -233,16 +186,16 @@ export function createAudioJobs({
       }
     }
     if (!result?.data?.length) throw new Error('语音接口没有返回音频数据');
-    if (closed) throw new Error('项目已删除');
+    if (queue.isClosed()) throw new Error('项目已删除');
 
     const asset = saveAsset(store.assetsDir, node.id, result, assetBase);
     const filePath = `${store.assetsDir}/${node.id}/${asset.filename}`;
-    let durationSec = 0;
+    let durationSec;
     try {
       const meta = await probeAudio(config.ffprobePath, filePath);
       durationSec = roundTo(meta.durationSec, 3);
     } catch (error) {
-      throw new Error(`生成的音频无法读取：${error.message}`);
+      throw new Error(`生成的音频无法读取：${error.message}`, { cause: error });
     }
     const peaks = await audioPeaks(config.ffmpegPath, filePath).catch(() => []);
 
@@ -263,11 +216,7 @@ export function createAudioJobs({
 
     run.candidates.push(candidate);
     run.selectedId = candidate.id;
-    run.status = 'done';
-    run.progress = { done: 1, total: 1 };
-    run.updatedAt = new Date().toISOString();
-    store.save();
-    emit(node);
+    queue.settle(node, { status: 'done', progress: { done: 1, total: 1 } });
   }
 
   function clear(nodeId) {
@@ -281,73 +230,12 @@ export function createAudioJobs({
     return node;
   }
 
-  function cancel(nodeId) {
-    const id = String(nodeId || '');
-    const job = running.get(id);
-    if (job) {
-      if (!job.cancelled) {
-        job.cancelled = true;
-        job.controller.abort();
-      }
-      return 'running';
-    }
-    if (queued.has(id)) {
-      queued.delete(id);
-      const index = queue.findIndex((item) => item.nodeId === id);
-      if (index >= 0) queue.splice(index, 1);
-      const node = store.node(id);
-      if (node) {
-        node.data.run.status = node.data.run.candidates.length ? 'done' : 'idle';
-        node.data.run.error = null;
-        node.data.run.progress = null;
-        node.data.run.updatedAt = new Date().toISOString();
-        store.save();
-        emit(node);
-      }
-      return 'queued';
-    }
-    return 'none';
-  }
-
-  function cancelAll() {
-    let cleared = 0;
-    for (const id of queued) {
-      const node = store.node(id);
-      if (!node) continue;
-      node.data.run.status = node.data.run.candidates.length ? 'done' : 'idle';
-      node.data.run.error = null;
-      node.data.run.progress = null;
-      node.data.run.updatedAt = new Date().toISOString();
-      store.save();
-      emit(node);
-      cleared += 1;
-    }
-    queued.clear();
-    queue.length = 0;
-
-    let aborted = 0;
-    for (const job of running.values()) {
-      if (job.cancelled) continue;
-      job.cancelled = true;
-      job.controller.abort();
-      aborted += 1;
-    }
-    return { queued: cleared, running: aborted };
-  }
-
-  function close() {
-    closed = true;
-    queue.length = 0;
-    queued.clear();
-    for (const job of running.values()) {
-      job.cancelled = true;
-      job.controller.abort();
-    }
-  }
-
-  function refresh() {
-    pump();
-  }
-
-  return { enqueue, clear, cancel, cancelAll, refresh, close };
+  return {
+    enqueue,
+    clear,
+    cancel: queue.cancel,
+    cancelAll: queue.cancelAll,
+    refresh: queue.pump,
+    close: queue.close,
+  };
 }

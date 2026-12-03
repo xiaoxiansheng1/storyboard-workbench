@@ -258,7 +258,6 @@ export function SettingsDialog() {
     } else {
       setHealth(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settings]);
 
   const pickVoice = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -281,7 +280,10 @@ export function SettingsDialog() {
   if (!open) return null;
 
   const parsedLimits = Object.fromEntries(
-    LIMIT_FIELDS.map((field) => [field.key, parseIntInRange(limits[field.key], field.min, field.max)]),
+    LIMIT_FIELDS.map((field) => [
+      field.key,
+      parseIntInRange(limits[field.key], field.min, field.max),
+    ]),
   ) as Record<LimitKey, number | null>;
   const limitsValid = LIMIT_FIELDS.every((field) => parsedLimits[field.key] !== null);
 
@@ -556,10 +558,7 @@ export function SettingsDialog() {
                   {LIMIT_FIELDS.map((field) => {
                     const invalid = parsedLimits[field.key] === null;
                     return (
-                      <label
-                        key={field.key}
-                        className={`limit-field ${invalid ? 'invalid' : ''}`}
-                      >
+                      <label key={field.key} className={`limit-field ${invalid ? 'invalid' : ''}`}>
                         <span>
                           {field.label}
                           <span className="limit-range">
