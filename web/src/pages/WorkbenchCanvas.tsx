@@ -33,6 +33,7 @@ import { ExportDialog } from '../components/workbench/ExportDialog';
 import { BatchDialog } from '../components/workbench/BatchDialog';
 import { AudioAddDialog } from '../components/workbench/AudioAddDialog';
 import { AudioExportDialog } from '../components/workbench/AudioExportDialog';
+import { AudioChainPlayer } from '../components/workbench/AudioChainPlayer';
 import { SelectionBar } from '../components/workbench/SelectionBar';
 import { EmptyState } from '../components/workbench/EmptyState';
 import { readStoredJson, writeStoredJson } from '../utils/storage';
@@ -324,6 +325,7 @@ export function WorkbenchCanvas({ projectId }: { projectId: string }) {
           </Controls>
         </ReactFlow>
         <SelectionBar />
+        <AudioChainPlayer />
         {ready && nodes.length === 0 && <EmptyState />}
       </div>
       <Toolbar />

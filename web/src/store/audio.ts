@@ -18,11 +18,17 @@ import type { SliceCreator } from './base';
 type EdgeShape = { id: string; source: string; target: string; kind?: string };
 type RenumberShape = { id: string; position?: { x: number; y: number }; data: { no: number } };
 
+export interface AudioNodePatch {
+  text?: string;
+  speaker?: string;
+  contextText?: string;
+}
+
 export interface AudioSlice {
   createAudioNode: (text: string) => Promise<ProjectNode | null>;
-  createAudioNodes: (texts: string[]) => Promise<number>;
+  createAudioNodes: (texts: string[]) => Promise<ProjectNode[]>;
   splitAudioText: (text: string, chunkChars: number) => Promise<AudioSplitResponse | null>;
-  patchAudioNode: (nodeId: string, text: string) => Promise<boolean>;
+  patchAudioNode: (nodeId: string, patch: string | AudioNodePatch) => Promise<boolean>;
   connectAudio: (source: string, target: string) => Promise<void>;
   removeAudioLink: (edgeId: string) => Promise<void>;
   deleteAudioNode: (nodeId: string) => Promise<void>;
@@ -61,10 +67,10 @@ export const createAudioSlice: SliceCreator<AudioSlice> = (set, get) => ({
         nodes: [...get().nodes, ...res.nodes.map(toFlowNode)],
         edges: [...get().edges, ...(res.edges || []).map(toFlowEdge)],
       });
-      return res.nodes.length;
+      return res.nodes;
     } catch (error) {
-      get().notify(`导入文本失败：${errorMessage(error)}`, 'error');
-      return 0;
+      get().notify(`创建音频节点失败：${errorMessage(error)}`, 'error');
+      return [];
     }
   },
 
@@ -80,11 +86,12 @@ export const createAudioSlice: SliceCreator<AudioSlice> = (set, get) => ({
     }
   },
 
-  patchAudioNode: async (nodeId, text) => {
+  patchAudioNode: async (nodeId, patch) => {
+    const payload = typeof patch === 'string' ? { text: patch } : patch;
     try {
       const res = await api<{ node: ProjectNode }>(`${projectBase(get())}/audio/nodes/${nodeId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(payload),
       });
       set({ nodes: patchAudioList(get().nodes, res.node) });
       get().notify('已保存', 'success');

@@ -63,6 +63,7 @@ export interface AudioCandidate {
   mime: string;
   provider: string;
   model: string;
+  speaker?: string | null;
   textHash: string;
   voiceUpdatedAt?: string | null;
   createdAt: string;
@@ -83,6 +84,8 @@ export interface AudioData extends Record<string, unknown> {
   no: number;
   text: string;
   textHash: string;
+  speaker?: string;
+  contextText?: string;
   createdAt?: string;
   run: AudioRun;
 }
@@ -106,8 +109,63 @@ export type ProjectNode = ShotNodeModel | AudioNodeModel;
 export type WorkbenchNodeData = ShotData | AudioData;
 
 export type AudioInferMode = '普通推理' | '批次推理';
+export type AudioProvider = 'indextts' | 'volcengine';
+export type VolcResourceId = 'seed-tts-2.0' | 'seed-icl-2.0';
+export type VolcAudioFormat = 'mp3' | 'ogg_opus';
+
+export interface VolcVoiceItem {
+  id: string;
+  label: string;
+  resourceId: VolcResourceId;
+  isCustom: boolean;
+  status: number | null;
+  statusLabel: string;
+  ready: boolean | null;
+  language: number | null;
+  languageLabel: string;
+  availableTrainingTimes: number | null;
+  modelType: number | null;
+  checkedAt: string | null;
+}
+
+export interface VolcVoiceQueryInfo {
+  ok: boolean;
+  speakerId: string;
+  customSpeakerId: string;
+  status: number;
+  statusLabel: string;
+  ready: boolean;
+  language: number | null;
+  languageLabel: string;
+  availableTrainingTimes: number | null;
+  createTime: number | null;
+  modelType: number | null;
+  demoAudio: string;
+  logid: string;
+}
+
+export interface VolcAudioSettings {
+  endpoint: string;
+  hasKey: boolean;
+  keyHint: string;
+  resourceId: VolcResourceId;
+  speaker: string;
+  model: string;
+  format: VolcAudioFormat;
+  sampleRate: number;
+  bitRate: number;
+  speechRate: number;
+  loudnessRate: number;
+  pitch: number;
+  contextText: string;
+  concurrency: number;
+  voices: VolcVoiceItem[];
+}
 
 export interface AudioSettings {
+  provider: AudioProvider;
+  providerLabel: string;
+  ready: boolean;
   baseUrl: string;
   inferMode: AudioInferMode;
   hasVoice: boolean;
@@ -115,13 +173,28 @@ export interface AudioSettings {
   voiceDurationSec: number | null;
   voiceUpdatedAt: string | null;
   voiceUrl: string | null;
+  volc: VolcAudioSettings;
 }
 
 export interface AudioHealth {
   ok: boolean;
+  provider?: AudioProvider;
   baseUrl?: string;
   title?: string;
   version?: string;
+  error?: string;
+}
+
+export interface AudioTestResult {
+  ok: boolean;
+  provider?: AudioProvider;
+  resourceId?: VolcResourceId;
+  speaker?: string;
+  mime?: string;
+  bytes?: number;
+  textWords?: number | null;
+  logid?: string;
+  audioDataUrl?: string;
   error?: string;
 }
 

@@ -87,13 +87,32 @@ export function createExports({
     fs.renameSync(tmp, historyFile);
   }
 
+  function removeExportFile(filename) {
+    const safe = filename ? path.basename(String(filename)) : '';
+    if (!safe || safe === '.' || safe === '..') return;
+    try {
+      fs.rmSync(path.join(dir, safe), { force: true });
+    } catch {
+      // 文件已被外部移除或占用时忽略
+    }
+  }
+
   function finish(run, job) {
     if (run.finished) return;
     run.finished = true;
     job.finishedAt = job.finishedAt || new Date().toISOString();
     if (active === run) active = null;
     if (disposed) return;
-    history = [job, ...history.filter((item) => item.id !== job.id)].slice(0, HISTORY_LIMIT);
+    const merged = [job, ...history.filter((item) => item.id !== job.id)];
+    const kept = merged.slice(0, HISTORY_LIMIT);
+    const evicted = merged.slice(HISTORY_LIMIT);
+    const keptNames = new Set(kept.map((item) => item.filename).filter(Boolean));
+    for (const old of evicted) {
+      if (old.filename && !keptNames.has(old.filename)) {
+        removeExportFile(old.filename);
+      }
+    }
+    history = kept;
     saveHistory();
     emit(job);
   }

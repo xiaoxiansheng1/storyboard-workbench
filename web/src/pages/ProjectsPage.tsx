@@ -9,8 +9,9 @@ import { Button } from '../components/common/Button';
 import { Modal } from '../components/common/Modal';
 import styles from './ProjectsPage.module.css';
 import { errorMessage } from '../utils/error';
-import { relativeTime } from '../utils/format';
+import { formatSize, relativeTime } from '../utils/format';
 
+type TrashSummary = { count: number; bytes: number };
 type DialogState = { mode: 'create' } | { mode: 'rename'; project: ProjectSummary } | null;
 
 export function ProjectsPage() {
@@ -18,15 +19,18 @@ export function ProjectsPage() {
   const theme = useWorkbench((s) => s.theme);
   const setTheme = useWorkbench((s) => s.setTheme);
   const [items, setItems] = useState<ProjectSummary[] | null>(null);
+  const [trash, setTrash] = useState<TrashSummary>({ count: 0, bytes: 0 });
   const [dialog, setDialog] = useState<DialogState>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
+  const [emptyingTrash, setEmptyingTrash] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await api<{ projects: ProjectSummary[] }>('/api/projects');
+      const res = await api<{ projects: ProjectSummary[]; trash?: TrashSummary }>('/api/projects');
       setItems(res.projects);
+      if (res.trash) setTrash(res.trash);
     } catch (error) {
       setItems([]);
       toast.error(`读取项目失败：${errorMessage(error)}`);
@@ -91,8 +95,29 @@ export function ProjectsPage() {
       setItems((prev) => (prev ? prev.filter((item) => item.id !== deleting.id) : prev));
       setDeleting(null);
       toast.success('项目已移入回收目录');
+      void load();
     } catch (error) {
       toast.error(`删除失败：${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmEmptyTrash = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api<{ removed: number; freedBytes: number; trash: TrashSummary }>(
+        '/api/trash',
+        { method: 'DELETE' },
+      );
+      setTrash(res.trash);
+      setEmptyingTrash(false);
+      toast.success(
+        `已清理 ${res.removed} 项${res.freedBytes ? `，释放 ${formatSize(res.freedBytes)}` : ''}`,
+      );
+    } catch (error) {
+      toast.error(`清理失败：${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -111,6 +136,17 @@ export function ProjectsPage() {
           </div>
         </div>
         <div className={styles.actions}>
+          {trash.count > 0 && (
+            <Button
+              type="button"
+              className={styles.headerAction}
+              onClick={() => setEmptyingTrash(true)}
+              title="永久清理 data/.trash 中的已删除项目"
+            >
+              <Trash2 size={13} />
+              清空回收站（{trash.count} · {formatSize(trash.bytes)}）
+            </Button>
+          )}
           <Button type="button" className={styles.headerAction} onClick={openCreate}>
             <Plus size={14} />
             新建项目
@@ -288,6 +324,36 @@ export function ProjectsPage() {
         >
           <p className={styles.confirmText}>
             确定删除「{deleting.name}」？项目会移入 <code>data/.trash</code>，需要时可手动恢复。
+          </p>
+        </Modal>
+      )}
+      {emptyingTrash && (
+        <Modal
+          title="清空回收站"
+          size="sm"
+          onClose={() => {
+            if (!busy) setEmptyingTrash(false);
+          }}
+          closeDisabled={busy}
+          footer={
+            <>
+              <Button type="button" onClick={() => setEmptyingTrash(false)} disabled={busy}>
+                取消
+              </Button>
+              <Button
+                type="button"
+                className={styles.danger}
+                onClick={() => void confirmEmptyTrash()}
+                disabled={busy}
+              >
+                {busy ? '清理中…' : '永久清空'}
+              </Button>
+            </>
+          }
+        >
+          <p className={styles.confirmText}>
+            确定永久删除 <code>data/.trash</code> 中的 {trash.count} 个项目（共{' '}
+            {formatSize(trash.bytes)}）？此操作不可恢复。
           </p>
         </Modal>
       )}

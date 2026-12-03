@@ -6,9 +6,27 @@ import { ProjectManager, ID_PATTERN } from './projects.mjs';
 import { parseCsv } from './utils/csv.mjs';
 import { buildProject } from './import.mjs';
 import { createProvider } from './providers/index.mjs';
-import { createIndexTTSProvider } from './providers/indextts.mjs';
+import {
+  AUDIO_PROVIDERS,
+  AUDIO_PROVIDER_LABELS,
+  createAudioProvider,
+} from './providers/audio.mjs';
+import {
+  VOLC_BIT_RATES,
+  VOLC_FORMATS,
+  VOLC_RANGES,
+  VOLC_RESOURCE_IDS,
+  VOLC_SAMPLE_RATES,
+} from './providers/volcengine-tts.mjs';
 import { AICLONE_MODELS } from './providers/aiclone.mjs';
-import { Settings, SETTING_LIMITS, AUDIO_INFER_MODES, IMAGE_SIZES, DEFAULT_IMAGE_SIZE } from './settings.mjs';
+import {
+  Settings,
+  SETTING_LIMITS,
+  AUDIO_INFER_MODES,
+  IMAGE_SIZES,
+  DEFAULT_IMAGE_SIZE,
+  normalizeVolcVoices,
+} from './settings.mjs';
 import { hashPrompt } from './hash.mjs';
 import { roundTo } from './utils/num.mjs';
 import { saveAsset, pruneAssets } from './assets.mjs';
@@ -33,11 +51,53 @@ if (settings.data.apiKey) config.aiclone.apiKey = settings.data.apiKey;
 if (settings.data.promptLang === 'zh' || settings.data.promptLang === 'en') {
   config.promptLang = settings.data.promptLang;
 }
+if (AUDIO_PROVIDERS.includes(settings.data.audioProvider)) {
+  config.audio.provider = settings.data.audioProvider;
+}
 if (settings.data.audioBaseUrl) {
   config.audio.baseUrl = settings.data.audioBaseUrl.replace(/\/+$/, '');
 }
 if (AUDIO_INFER_MODES.includes(settings.data.audioInferMode)) {
   config.audio.inferMode = settings.data.audioInferMode;
+}
+if (settings.data.volcApiKey) {
+  config.audio.volcengine.apiKey = settings.data.volcApiKey;
+}
+if (VOLC_RESOURCE_IDS.includes(settings.data.volcResourceId)) {
+  config.audio.volcengine.resourceId = settings.data.volcResourceId;
+}
+if (settings.data.volcSpeaker) {
+  config.audio.volcengine.speaker = settings.data.volcSpeaker;
+}
+if (typeof settings.data.volcModel === 'string') {
+  config.audio.volcengine.model = settings.data.volcModel;
+}
+if (VOLC_FORMATS.includes(settings.data.volcFormat)) {
+  config.audio.volcengine.format = settings.data.volcFormat;
+}
+if (VOLC_SAMPLE_RATES.includes(settings.data.volcSampleRate)) {
+  config.audio.volcengine.sampleRate = settings.data.volcSampleRate;
+}
+if (VOLC_BIT_RATES.includes(settings.data.volcBitRate)) {
+  config.audio.volcengine.bitRate = settings.data.volcBitRate;
+}
+if (Number.isInteger(settings.data.volcSpeechRate)) {
+  config.audio.volcengine.speechRate = settings.data.volcSpeechRate;
+}
+if (Number.isInteger(settings.data.volcLoudnessRate)) {
+  config.audio.volcengine.loudnessRate = settings.data.volcLoudnessRate;
+}
+if (Number.isInteger(settings.data.volcPitch)) {
+  config.audio.volcengine.pitch = settings.data.volcPitch;
+}
+if (Number.isInteger(settings.data.volcConcurrency)) {
+  config.audio.volcengine.concurrency = settings.data.volcConcurrency;
+}
+if (typeof settings.data.volcContextText === 'string') {
+  config.audio.volcengine.contextText = settings.data.volcContextText;
+}
+if (Array.isArray(settings.data.volcVoices)) {
+  config.audio.volcengine.voices = settings.data.volcVoices;
 }
 if (IMAGE_SIZES.includes(settings.data.imageSize)) {
   config.imageSize = settings.data.imageSize;
@@ -47,12 +107,37 @@ for (const key of Object.keys(SETTING_LIMITS)) {
 }
 
 const voice = new VoiceStore(config.audio.voiceDir);
-const audioProvider = createIndexTTSProvider(config);
+const audioProviderCache = new Map();
 const usage = new Usage(config.dataDir);
+
+function audioProviderName() {
+  return AUDIO_PROVIDERS.includes(config.audio.provider) ? config.audio.provider : 'indextts';
+}
+
+function getAudioProviderByName(name) {
+  const key = AUDIO_PROVIDERS.includes(name) ? name : 'indextts';
+  if (!audioProviderCache.has(key)) {
+    audioProviderCache.set(key, createAudioProvider(config, key));
+  }
+  return audioProviderCache.get(key);
+}
+
+function currentAudioProvider() {
+  return getAudioProviderByName(audioProviderName());
+}
 
 function audioPayload() {
   const current = voice.get();
+  const provider = audioProviderName();
+  const volc = config.audio.volcengine;
+  const ready =
+    provider === 'volcengine'
+      ? Boolean(volc.apiKey && volc.speaker)
+      : current.exists;
   return {
+    provider,
+    providerLabel: AUDIO_PROVIDER_LABELS[provider] || provider,
+    ready,
     baseUrl: config.audio.baseUrl,
     inferMode: config.audio.inferMode,
     hasVoice: current.exists,
@@ -62,6 +147,23 @@ function audioPayload() {
     voiceUrl: current.exists
       ? `/api/voice/file?v=${encodeURIComponent(current.updatedAt || '')}`
       : null,
+    volc: {
+      endpoint: volc.endpoint,
+      hasKey: Boolean(volc.apiKey),
+      keyHint: maskKey(volc.apiKey),
+      resourceId: volc.resourceId,
+      speaker: volc.speaker,
+      model: volc.model,
+      format: volc.format,
+      sampleRate: volc.format === 'ogg_opus' ? 48000 : volc.sampleRate,
+      bitRate: volc.bitRate,
+      speechRate: volc.speechRate,
+      loudnessRate: volc.loudnessRate,
+      pitch: volc.pitch,
+      contextText: volc.contextText,
+      concurrency: volc.concurrency,
+      voices: Array.isArray(volc.voices) ? volc.voices : [],
+    },
   };
 }
 
@@ -116,7 +218,7 @@ const projects = new ProjectManager({
   dataDir: config.dataDir,
   config,
   getProvider: currentProvider,
-  getAudioProvider: () => audioProvider,
+  getAudioProvider: currentAudioProvider,
   getVoice: () => voice.get(),
   broadcast,
   usage,
@@ -219,7 +321,12 @@ app.get('/api/health', (req, res) => {
 });
 
 app.get('/api/projects', (req, res) => {
-  res.json({ projects: projects.list() });
+  res.json({ projects: projects.list(), trash: projects.trashSummary() });
+});
+
+app.delete('/api/trash', (req, res) => {
+  const result = projects.emptyTrash();
+  res.json({ ok: true, ...result, trash: projects.trashSummary() });
 });
 
 app.post('/api/projects', (req, res) => {
@@ -276,6 +383,13 @@ app.patch('/api/settings', (req, res) => {
     }
     patch.imageSize = body.imageSize;
   }
+  if (body.audioProvider !== undefined) {
+    if (!AUDIO_PROVIDERS.includes(body.audioProvider)) {
+      res.status(400).json({ error: `语音引擎仅支持 ${AUDIO_PROVIDERS.join(' / ')}` });
+      return;
+    }
+    patch.audioProvider = body.audioProvider;
+  }
   if (typeof body.audioBaseUrl === 'string') {
     const value = body.audioBaseUrl.trim().replace(/\/+$/, '');
     if (value && !/^https?:\/\//i.test(value)) {
@@ -290,6 +404,63 @@ app.patch('/api/settings', (req, res) => {
       return;
     }
     patch.audioInferMode = body.audioInferMode;
+  }
+  if (typeof body.volcApiKey === 'string' && body.volcApiKey.trim()) {
+    patch.volcApiKey = body.volcApiKey.trim();
+  }
+  if (body.volcResourceId !== undefined) {
+    if (!VOLC_RESOURCE_IDS.includes(body.volcResourceId)) {
+      res.status(400).json({ error: `豆包模型版本仅支持 ${VOLC_RESOURCE_IDS.join(' / ')}` });
+      return;
+    }
+    patch.volcResourceId = body.volcResourceId;
+  }
+  if (typeof body.volcSpeaker === 'string' && body.volcSpeaker.trim()) {
+    patch.volcSpeaker = body.volcSpeaker.trim();
+  }
+  if (typeof body.volcModel === 'string') {
+    patch.volcModel = body.volcModel.trim();
+  }
+  if (body.volcFormat !== undefined) {
+    if (!VOLC_FORMATS.includes(body.volcFormat)) {
+      res.status(400).json({ error: `音频格式仅支持 ${VOLC_FORMATS.join(' / ')}` });
+      return;
+    }
+    patch.volcFormat = body.volcFormat;
+  }
+  if (body.volcSampleRate !== undefined) {
+    const value = Number(body.volcSampleRate);
+    if (!VOLC_SAMPLE_RATES.includes(value)) {
+      res.status(400).json({ error: `采样率仅支持 ${VOLC_SAMPLE_RATES.join(' / ')} Hz` });
+      return;
+    }
+    patch.volcSampleRate = value;
+  }
+  if (body.volcBitRate !== undefined) {
+    const value = Number(body.volcBitRate);
+    if (!VOLC_BIT_RATES.includes(value)) {
+      res.status(400).json({ error: `比特率仅支持 ${VOLC_BIT_RATES.join(' / ')} bps` });
+      return;
+    }
+    patch.volcBitRate = value;
+  }
+  const volcRangeFields = [
+    ['volcSpeechRate', '语速', VOLC_RANGES.speechRate],
+    ['volcLoudnessRate', '音量', VOLC_RANGES.loudnessRate],
+    ['volcPitch', '音调', VOLC_RANGES.pitch],
+    ['volcConcurrency', '豆包语音并发数', VOLC_RANGES.concurrency],
+  ];
+  for (const [key, label, [min, max]] of volcRangeFields) {
+    if (body[key] === undefined) continue;
+    const value = Number(body[key]);
+    if (!Number.isInteger(value) || value < min || value > max) {
+      res.status(400).json({ error: `${label}需为 ${min} 到 ${max} 的整数` });
+      return;
+    }
+    patch[key] = value;
+  }
+  if (typeof body.volcContextText === 'string') {
+    patch.volcContextText = body.volcContextText.trim();
   }
   for (const key of Object.keys(SETTING_LIMITS)) {
     if (body[key] === undefined) continue;
@@ -310,8 +481,25 @@ app.patch('/api/settings', (req, res) => {
   if (patch.apiKey) config.aiclone.apiKey = patch.apiKey;
   if (patch.promptLang) config.promptLang = patch.promptLang;
   if (patch.imageSize) config.imageSize = patch.imageSize;
+  if (patch.audioProvider) config.audio.provider = patch.audioProvider;
   if (patch.audioBaseUrl) config.audio.baseUrl = patch.audioBaseUrl;
   if (patch.audioInferMode) config.audio.inferMode = patch.audioInferMode;
+  if (patch.volcApiKey) config.audio.volcengine.apiKey = patch.volcApiKey;
+  if (patch.volcResourceId) config.audio.volcengine.resourceId = patch.volcResourceId;
+  if (patch.volcSpeaker) config.audio.volcengine.speaker = patch.volcSpeaker;
+  if (patch.volcModel !== undefined) config.audio.volcengine.model = patch.volcModel;
+  if (patch.volcFormat) config.audio.volcengine.format = patch.volcFormat;
+  if (patch.volcSampleRate !== undefined) config.audio.volcengine.sampleRate = patch.volcSampleRate;
+  if (patch.volcBitRate !== undefined) config.audio.volcengine.bitRate = patch.volcBitRate;
+  if (patch.volcSpeechRate !== undefined) config.audio.volcengine.speechRate = patch.volcSpeechRate;
+  if (patch.volcLoudnessRate !== undefined) {
+    config.audio.volcengine.loudnessRate = patch.volcLoudnessRate;
+  }
+  if (patch.volcPitch !== undefined) config.audio.volcengine.pitch = patch.volcPitch;
+  if (patch.volcConcurrency !== undefined) {
+    config.audio.volcengine.concurrency = patch.volcConcurrency;
+  }
+  if (patch.volcContextText !== undefined) config.audio.volcengine.contextText = patch.volcContextText;
   for (const key of Object.keys(SETTING_LIMITS)) {
     if (patch[key] !== undefined) config[key] = patch[key];
   }
@@ -320,6 +508,9 @@ app.patch('/api/settings', (req, res) => {
   if (patch.apiKey) clearCredentialErrors(CREDENTIAL_ERROR);
   if (patch.concurrency !== undefined) {
     for (const runtime of projects.runtimes.values()) runtime.jobs.refresh();
+  }
+  if (patch.volcConcurrency !== undefined) {
+    for (const runtime of projects.runtimes.values()) runtime.audioJobs.refresh();
   }
 
   broadcast({ type: 'settings', config: publicConfig() });
@@ -333,7 +524,189 @@ app.get('/api/audio/health', async (req, res) => {
     res.status(400).json({ ok: false, baseUrl, error: '地址需以 http:// 或 https:// 开头' });
     return;
   }
-  res.json({ ...(await audioProvider.health(baseUrl)), baseUrl });
+  res.json({ ...(await getAudioProviderByName('indextts').health(baseUrl)), baseUrl });
+});
+
+app.post('/api/audio/test', async (req, res) => {
+  const body = req.body || {};
+  const targetProvider = AUDIO_PROVIDERS.includes(body.provider)
+    ? body.provider
+    : audioProviderName();
+  if (targetProvider === 'indextts') {
+    const raw = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
+    const baseUrl = raw ? raw.replace(/\/+$/, '') : config.audio.baseUrl;
+    if (raw && !/^https?:\/\//i.test(raw)) {
+      res.status(400).json({ ok: false, provider: 'indextts', baseUrl, error: '地址需以 http:// 或 https:// 开头' });
+      return;
+    }
+    res.json({
+      ...(await getAudioProviderByName('indextts').health(baseUrl)),
+      provider: 'indextts',
+      baseUrl,
+    });
+    return;
+  }
+
+  const result = await getAudioProviderByName('volcengine').test({
+    apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim() : '',
+    resourceId: body.resourceId,
+    speaker: typeof body.speaker === 'string' ? body.speaker.trim() : undefined,
+    model: typeof body.model === 'string' ? body.model.trim() : undefined,
+    format: body.format,
+    sampleRate: body.sampleRate,
+    bitRate: body.bitRate,
+    speechRate: body.speechRate,
+    loudnessRate: body.loudnessRate,
+    pitch: body.pitch,
+    contextText: typeof body.contextText === 'string' ? body.contextText.trim() : undefined,
+    text: typeof body.text === 'string' ? body.text : undefined,
+  });
+  res.json(result);
+});
+
+function saveVolcVoices(nextList) {
+  const normalized = normalizeVolcVoices(nextList);
+  settings.patch({ volcVoices: normalized });
+  config.audio.volcengine.voices = normalized;
+  broadcast({ type: 'settings', config: publicConfig() });
+  return normalized;
+}
+
+function applyVoiceQueryToEntry(entry, info) {
+  return {
+    ...entry,
+    status: info.status,
+    statusLabel: info.statusLabel,
+    ready: info.ready,
+    language: info.language,
+    languageLabel: info.languageLabel,
+    availableTrainingTimes: info.availableTrainingTimes,
+    modelType: info.modelType,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+app.post('/api/audio/volc/voice/query', async (req, res) => {
+  const body = req.body || {};
+  const id = typeof body.speakerId === 'string' ? body.speakerId.trim() : '';
+  const isCustom = Boolean(body.isCustom);
+  const customSpeakerId =
+    typeof body.customSpeakerId === 'string' && body.customSpeakerId.trim()
+      ? body.customSpeakerId.trim()
+      : isCustom
+        ? id
+        : '';
+  const speakerId = customSpeakerId ? 'custom_speaker_id' : id;
+
+  try {
+    const info = await getAudioProviderByName('volcengine').getVoice({
+      speakerId,
+      customSpeakerId,
+      apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim() : '',
+    });
+    const targetId = customSpeakerId || id;
+    const current = Array.isArray(config.audio.volcengine.voices)
+      ? config.audio.volcengine.voices
+      : [];
+    const index = current.findIndex((item) => item.id === targetId);
+    if (index >= 0) {
+      const updated = [...current];
+      updated[index] = applyVoiceQueryToEntry(updated[index], info);
+      saveVolcVoices(updated);
+    }
+    res.json({ ok: true, voice: info, audio: audioPayload() });
+  } catch (error) {
+    res.status(error.status || 400).json({ ok: false, error: error.message || String(error) });
+  }
+});
+
+app.post('/api/audio/volc/voices', async (req, res) => {
+  const body = req.body || {};
+  const id = typeof body.id === 'string' ? body.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: '音色 ID 不能为空' });
+    return;
+  }
+  const resourceId = VOLC_RESOURCE_IDS.includes(body.resourceId)
+    ? body.resourceId
+    : config.audio.volcengine.resourceId || 'seed-icl-2.0';
+  const label = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : '';
+  const isCustom = resourceId === 'seed-icl-2.0' && Boolean(body.isCustom);
+  const shouldVerify = resourceId === 'seed-icl-2.0' && body.verify !== false;
+  const effectiveApiKey =
+    (typeof body.apiKey === 'string' ? body.apiKey.trim() : '') ||
+    config.audio.volcengine.apiKey ||
+    '';
+
+  let entry = {
+    id,
+    label,
+    resourceId,
+    isCustom,
+    status: null,
+    statusLabel: '',
+    ready: null,
+    language: null,
+    languageLabel: '',
+    availableTrainingTimes: null,
+    modelType: null,
+    checkedAt: null,
+  };
+  let demoAudio = '';
+  let verifyWarning = '';
+
+  if (shouldVerify) {
+    if (!effectiveApiKey) {
+      verifyWarning = '尚未配置 API Key，已先添加到列表，配置后可刷新状态';
+    } else {
+      try {
+        const info = await getAudioProviderByName('volcengine').getVoice({
+          speakerId: isCustom ? 'custom_speaker_id' : id,
+          customSpeakerId: isCustom ? id : '',
+          apiKey: effectiveApiKey,
+        });
+        entry = applyVoiceQueryToEntry(entry, info);
+        demoAudio = info.demoAudio || '';
+      } catch (error) {
+        res.status(error.status || 400).json({ error: error.message || String(error) });
+        return;
+      }
+    }
+  }
+
+  const current = Array.isArray(config.audio.volcengine.voices)
+    ? config.audio.volcengine.voices
+    : [];
+  const existingIndex = current.findIndex((item) => item.id === id);
+  const next = [...current];
+  if (existingIndex >= 0) {
+    next[existingIndex] = {
+      ...next[existingIndex],
+      ...entry,
+      label: label || next[existingIndex].label || '',
+    };
+  } else {
+    next.unshift(entry);
+  }
+  const saved = saveVolcVoices(next);
+  const savedEntry = saved.find((item) => item.id === id) || entry;
+  res.json({
+    ok: true,
+    voice: savedEntry,
+    demoAudio,
+    verifyWarning: verifyWarning || undefined,
+    audio: audioPayload(),
+  });
+});
+
+app.delete('/api/audio/volc/voices/:id', (req, res) => {
+  const targetId = String(req.params.id || '').trim();
+  const current = Array.isArray(config.audio.volcengine.voices)
+    ? config.audio.volcengine.voices
+    : [];
+  const next = current.filter((item) => item.id !== targetId);
+  saveVolcVoices(next);
+  res.json({ ok: true, audio: audioPayload() });
 });
 
 const VOICE_MAX_BYTES = 32 * 1024 * 1024;
@@ -960,6 +1333,12 @@ projectRouter.patch('/audio/nodes/:id', (req, res) => {
       node.data.text = text;
       node.data.textHash = hashAudio(text);
     }
+  }
+  if (typeof body.speaker === 'string') {
+    node.data.speaker = body.speaker.trim();
+  }
+  if (typeof body.contextText === 'string') {
+    node.data.contextText = body.contextText.trim();
   }
   store.save();
   res.json({ node });

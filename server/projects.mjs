@@ -41,6 +41,29 @@ function namespaceProjectUrls(project, projectId) {
   return project;
 }
 
+function dirSizeBytes(target) {
+  let total = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(target, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(target, entry.name);
+    if (entry.isDirectory()) {
+      total += dirSizeBytes(full);
+    } else if (entry.isFile()) {
+      try {
+        total += fs.statSync(full).size;
+      } catch {
+        // 文件可能并发消失
+      }
+    }
+  }
+  return total;
+}
+
 function moveInto(from, to) {
   if (!fs.existsSync(from) || fs.existsSync(to)) return false;
   fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -295,6 +318,51 @@ export class ProjectManager {
     const target = path.join(this.trashDir, `${id}-${Date.now().toString(36)}`);
     fs.renameSync(dir, target);
     return target;
+  }
+
+  trashSummary() {
+    if (!fs.existsSync(this.trashDir)) return { count: 0, bytes: 0 };
+    let entries;
+    try {
+      entries = fs.readdirSync(this.trashDir, { withFileTypes: true });
+    } catch {
+      return { count: 0, bytes: 0 };
+    }
+    let count = 0;
+    let bytes = 0;
+    for (const entry of entries) {
+      count += 1;
+      const full = path.join(this.trashDir, entry.name);
+      if (entry.isDirectory()) {
+        bytes += dirSizeBytes(full);
+      } else if (entry.isFile()) {
+        try {
+          bytes += fs.statSync(full).size;
+        } catch {
+          // 忽略
+        }
+      }
+    }
+    return { count, bytes };
+  }
+
+  emptyTrash() {
+    if (!fs.existsSync(this.trashDir)) return { removed: 0, freedBytes: 0 };
+    const before = this.trashSummary();
+    let removed = 0;
+    for (const name of fs.readdirSync(this.trashDir)) {
+      try {
+        fs.rmSync(path.join(this.trashDir, name), { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // 个别文件被占用时跳过其余继续清理
+      }
+    }
+    const after = this.trashSummary();
+    return {
+      removed,
+      freedBytes: Math.max(0, before.bytes - after.bytes),
+    };
   }
 
   flushAll() {

@@ -296,5 +296,25 @@ export function createIndexTTSProvider(config) {
     }
   }
 
-  return { name: 'indextts', model: 'IndexTTS', generate, health };
+  function validateReady({ voice } = {}) {
+    if (!voice?.exists) {
+      const error = new Error('未配置参考音频，请先在「系统设置 → 语音合成」里上传');
+      error.status = 400;
+      throw error;
+    }
+  }
+
+  function signatureFor({ node, voice }) {
+    return `${node.data.textHash}|indextts|${voice?.updatedAt || ''}|${config.audio.baseUrl}`;
+  }
+
+  return {
+    name: 'indextts',
+    model: 'IndexTTS',
+    requiresVoice: true,
+    validateReady,
+    signatureFor,
+    generate,
+    health,
+  };
 }

@@ -4,6 +4,7 @@ import type { AudioData } from '../../types';
 import {
   ChevronRight,
   Download,
+  ListMusic,
   Pause,
   Play,
   Trash2,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '../common/Button';
+import { Select, type SelectBadgeTone, type SelectOption } from '../common/Select';
 import { Slider } from '../common/Slider';
 import {
   Collapsible,
@@ -31,6 +33,8 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const projectId = useWorkbench((s) => s.projectId);
   const selectNode = useWorkbench((s) => s.selectNode);
   const setSettingsOpen = useWorkbench((s) => s.setSettingsOpen);
+  const audioPlayerOpen = useWorkbench((s) => s.audioPlayerOpen);
+  const setAudioPlayerOpen = useWorkbench((s) => s.setAudioPlayerOpen);
   const patchAudioNode = useWorkbench((s) => s.patchAudioNode);
   const generateAudio = useWorkbench((s) => s.generateAudio);
   const selectAudioCandidate = useWorkbench((s) => s.selectAudioCandidate);
@@ -42,6 +46,9 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const timeRef = useRef<HTMLSpanElement>(null);
   const autoplayRef = useRef<string | null>(null);
   const [text, setText] = useState(data.text);
+  const [speaker, setSpeaker] = useState(data.speaker || '');
+  const [contextText, setContextText] = useState(data.contextText || '');
+  const [overrideOpen, setOverrideOpen] = useState(Boolean(data.speaker || data.contextText));
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -56,9 +63,49 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
     null;
   const stale = Boolean(candidate) && run.textHash !== data.textHash;
   const duration = candidate?.durationSec || 0;
-  const dirty = text.trim() !== data.text;
-  const needsVoice = config ? !config.audio.hasVoice : false;
-  const voiceMissing = config?.audio.hasVoice === false;
+  const dirty =
+    text.trim() !== data.text ||
+    speaker.trim() !== (data.speaker || '') ||
+    contextText.trim() !== (data.contextText || '');
+
+  const audioProvider = config?.audio.provider || 'indextts';
+  const volcConfig = config?.audio.volc;
+  const effectiveSpeaker = (speaker.trim() || volcConfig?.speaker || '').trim();
+  const voiceMissing = audioProvider === 'indextts' && config?.audio.hasVoice === false;
+  const volcKeyMissing = audioProvider === 'volcengine' && volcConfig?.hasKey === false;
+  const volcSpeakerMissing =
+    audioProvider === 'volcengine' && !volcKeyMissing && !effectiveSpeaker;
+  const notReady = voiceMissing || volcKeyMissing || volcSpeakerMissing;
+  const showVolcOverrides =
+    audioProvider === 'volcengine' || Boolean(data.speaker || data.contextText);
+  const savedVolcVoices = (volcConfig?.voices || []).filter(
+    (item) => item.resourceId === (volcConfig?.resourceId || 'seed-tts-2.0'),
+  );
+  const speakerMatchesSaved = savedVolcVoices.some((item) => item.id === speaker.trim());
+  const globalSpeakerVoice = savedVolcVoices.find((item) => item.id === volcConfig?.speaker);
+  const globalSpeakerLabel =
+    globalSpeakerVoice?.label || volcConfig?.speaker || '未设置';
+  const inspectorVoiceOptions: SelectOption<string>[] = [
+    { value: '', label: `跟随全局（${globalSpeakerLabel}）` },
+    ...savedVolcVoices.map((voice) => {
+      const badgeTone: SelectBadgeTone =
+        voice.ready === true
+          ? 'ready'
+          : voice.status === 1
+            ? 'pending'
+            : voice.status === 0 || voice.status === 3
+              ? 'bad'
+              : 'neutral';
+      return {
+        value: voice.id,
+        label: voice.label || voice.id,
+        sub: voice.label && voice.label !== voice.id ? voice.id : undefined,
+        badge: voice.statusLabel || undefined,
+        badgeTone: voice.statusLabel ? badgeTone : undefined,
+      };
+    }),
+  ];
+  const hasNodeOverride = Boolean(speaker.trim() || contextText.trim());
   const working = busy || submitting;
 
   const bars = useWaveform(candidate, projectId, node.id, BAR_COUNT, data.textHash || data.text);
@@ -73,6 +120,9 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
 
   useEffect(() => {
     setText(data.text);
+    setSpeaker(data.speaker || '');
+    setContextText(data.contextText || '');
+    setOverrideOpen(Boolean(data.speaker || data.contextText));
     setPlaying(false);
     paint();
   }, [node.id, paint]);
@@ -105,6 +155,13 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
     void audio.play().catch(() => setPlaying(false));
   }, [candidate?.id]);
 
+  const providerDisplay = (provider?: string) =>
+    provider === 'volcengine'
+      ? '豆包语音'
+      : provider === 'indextts'
+        ? 'IndexTTS'
+        : provider || '';
+
   const statusText = busy
     ? run.status === 'queued'
       ? '排队中…'
@@ -114,10 +171,14 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
       : stale
         ? '文本已修改，当前音频是旧版'
         : candidate
-          ? `已生成 · ${candidate.provider === 'indextts' ? 'IndexTTS' : candidate.provider}`
+          ? `已生成 · ${providerDisplay(candidate.provider)}`
           : voiceMissing
             ? '未配置参考音色'
-            : '未生成';
+            : volcKeyMissing
+              ? '未配置豆包 API Key'
+              : volcSpeakerMissing
+                ? '未配置音色 ID'
+                : '未生成';
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -147,20 +208,33 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   };
 
   const save = async () => {
-    if (!dirty || !text.trim() || saving) return;
+    if (!dirty || !text.trim() || saving) return false;
     setSaving(true);
     try {
-      const ok = await patchAudioNode(node.id, text.trim());
-      if (!ok) setText(data.text);
+      const ok = await patchAudioNode(node.id, {
+        text: text.trim(),
+        speaker: speaker.trim(),
+        contextText: contextText.trim(),
+      });
+      if (!ok) {
+        setText(data.text);
+        setSpeaker(data.speaker || '');
+        setContextText(data.contextText || '');
+      }
+      return ok;
     } finally {
       setSaving(false);
     }
   };
 
   const generate = async () => {
-    if (working || needsVoice) return;
+    if (working || notReady || !text.trim()) return;
     setSubmitting(true);
     try {
+      if (dirty) {
+        const ok = await save();
+        if (!ok) return;
+      }
       await generateAudio(node.id, Boolean(candidate) || stale);
     } finally {
       setSubmitting(false);
@@ -271,15 +345,27 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
 
             <div className="audio-hero-actions">
               {candidate && (
-                <a
-                  className="audio-hero-download"
-                  href={candidate.url}
-                  download={candidate.filename || undefined}
-                  title="下载当前音频"
-                  aria-label="下载当前音频"
-                >
-                  <Download size={14} />
-                </a>
+                <>
+                  <button
+                    type="button"
+                    className={`audio-hero-download${audioPlayerOpen ? ' is-active' : ''}`}
+                    onClick={() => setAudioPlayerOpen(!audioPlayerOpen)}
+                    title={audioPlayerOpen ? '关闭连播试听' : '从当前节点连续试听整条音频链'}
+                    aria-label={audioPlayerOpen ? '关闭连播试听' : '从当前节点连续试听'}
+                    aria-pressed={audioPlayerOpen}
+                  >
+                    <ListMusic size={14} />
+                  </button>
+                  <a
+                    className="audio-hero-download"
+                    href={candidate.url}
+                    download={candidate.filename || undefined}
+                    title="下载当前音频"
+                    aria-label="下载当前音频"
+                  >
+                    <Download size={14} />
+                  </a>
+                </>
               )}
             </div>
           </div>
@@ -307,7 +393,7 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
             type="button"
             variant="primary"
             block
-            disabled={working || needsVoice || !data.text.trim()}
+            disabled={working || notReady || !text.trim()}
             aria-busy={working}
             onClick={() => void generate()}
           >
@@ -325,6 +411,20 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
           {voiceMissing ? (
             <div className="deck-hint">
               还没有参考音色，
+              <Button type="button" className="link-mini" onClick={() => setSettingsOpen(true)}>
+                去系统设置
+              </Button>
+            </div>
+          ) : volcKeyMissing ? (
+            <div className="deck-hint">
+              未配置豆包语音 API Key，
+              <Button type="button" className="link-mini" onClick={() => setSettingsOpen(true)}>
+                去系统设置
+              </Button>
+            </div>
+          ) : volcSpeakerMissing ? (
+            <div className="deck-hint">
+              未配置音色 ID，请在下方填写或
               <Button type="button" className="link-mini" onClick={() => setSettingsOpen(true)}>
                 去系统设置
               </Button>
@@ -352,10 +452,87 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
               disabled={!dirty || !text.trim() || saving}
               onClick={() => void save()}
             >
-              {saving ? '保存中…' : '保存文本'}
+              {saving ? '保存中…' : '保存修改'}
             </Button>
           </div>
         </section>
+
+        {showVolcOverrides && (
+          <Collapsible
+            className="panel collapsible"
+            open={overrideOpen}
+            onOpenChange={setOverrideOpen}
+          >
+            <CollapsibleTrigger className="collapsible-trigger">
+              <span className="eyebrow">豆包语音参数</span>
+              <span className="audio-char-count">{hasNodeOverride ? '已覆盖' : '跟随全局'}</span>
+              <span className="chev">
+                <ChevronRight size={14} />
+              </span>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="collapsible-content">
+              <div className="collapsible-body audio-override-body">
+                <div className="audio-override-field">
+                  <span>音色（仅音色库）</span>
+                  {savedVolcVoices.length > 0 ? (
+                    <Select
+                      label="节点音色"
+                      size="sm"
+                      value={speakerMatchesSaved ? speaker.trim() : ''}
+                      options={inspectorVoiceOptions}
+                      onChange={setSpeaker}
+                    />
+                  ) : (
+                    <Button
+                      type="button"
+                      block
+                      onClick={() => setSettingsOpen(true)}
+                    >
+                      音色库为空，前往系统设置添加
+                    </Button>
+                  )}
+                </div>
+                {volcConfig?.resourceId !== 'seed-icl-2.0' && (
+                  <label className="audio-override-field">
+                    <span>语音指令（选填，不计费）</span>
+                    <Textarea
+                      className="audio-override-textarea"
+                      rows={2}
+                      spellCheck={false}
+                      value={contextText}
+                      placeholder={
+                        volcConfig?.contextText
+                          ? `默认：${volcConfig.contextText}`
+                          : '例如：用特别痛心的语气慢一点说'
+                      }
+                      onChange={(event) => setContextText(event.target.value)}
+                    />
+                  </label>
+                )}
+                <div className="audio-override-foot">
+                  {hasNodeOverride && (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setSpeaker('');
+                        setContextText('');
+                      }}
+                    >
+                      恢复默认
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={!dirty || !text.trim() || saving}
+                    onClick={() => void save()}
+                  >
+                    {saving ? '保存中…' : '保存'}
+                  </Button>
+                </div>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
 
         {run.candidates.length > 0 && (
           <Collapsible

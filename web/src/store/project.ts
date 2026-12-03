@@ -47,6 +47,7 @@ export const createProjectSlice: SliceCreator<ProjectSlice> = (set, get) => ({
       taskOpen: false,
       audioAddOpen: false,
       audioExportOpen: false,
+      audioPlayerOpen: false,
       audioExportJob: null,
       audioExportHistory: [],
       audioExportMissing: [],

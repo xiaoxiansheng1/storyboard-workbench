@@ -32,6 +32,8 @@ export function normalizeAudioData(data = {}) {
   data.text = typeof data.text === 'string' ? data.text : '';
   data.textHash = data.textHash || hashAudio(data.text);
   data.no = Number.isFinite(Number(data.no)) ? Math.max(1, Math.trunc(Number(data.no))) : 1;
+  data.speaker = typeof data.speaker === 'string' ? data.speaker.trim() : '';
+  data.contextText = typeof data.contextText === 'string' ? data.contextText.trim() : '';
   data.run = { ...emptyAudioRun(), ...(data.run || {}) };
   if (!Array.isArray(data.run.candidates)) data.run.candidates = [];
   return data;

@@ -15,6 +15,7 @@ export interface UiSlice {
   focusTarget: string | null;
   audioAddOpen: boolean;
   audioExportOpen: boolean;
+  audioPlayerOpen: boolean;
   lightbox: { nodeId: string; index: number } | null;
 
   setImportOpen: (open: boolean) => void;
@@ -26,6 +27,7 @@ export interface UiSlice {
   cancelTask: (nodeId: string) => Promise<void>;
   setAudioAddOpen: (open: boolean) => void;
   setAudioExportOpen: (open: boolean) => void;
+  setAudioPlayerOpen: (open: boolean) => void;
   setLightbox: (value: { nodeId: string; index: number } | null) => void;
   notify: (message: string, tone?: 'default' | 'success' | 'error') => void;
 }
@@ -41,6 +43,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   focusTarget: null,
   audioAddOpen: false,
   audioExportOpen: false,
+  audioPlayerOpen: false,
   lightbox: null,
 
   setImportOpen: (open) => set({ importOpen: open }),
@@ -81,6 +84,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     set({ audioExportOpen: open, audioExportError: null });
     if (open) void get().loadAudioExports();
   },
+
+  setAudioPlayerOpen: (open) => set({ audioPlayerOpen: open }),
 
   setLightbox: (value) => set({ lightbox: value }),
 
