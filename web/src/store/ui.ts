@@ -15,6 +15,7 @@ export interface UiSlice {
   focusTarget: string | null;
   audioAddOpen: boolean;
   audioExportOpen: boolean;
+  /** 底部音频播放器是否显示（任意音频播放时自动展开） */
   audioPlayerOpen: boolean;
   lightbox: { nodeId: string; index: number } | null;
 

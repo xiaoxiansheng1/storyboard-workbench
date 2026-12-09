@@ -1,10 +1,10 @@
-import { memo, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { memo } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import { AudioLines, Pause, Play } from 'lucide-react';
 import { useWorkbench } from '../../store';
 import type { AudioData } from '../../types';
-import { useAudioProgress, useWaveform } from '../../audioWave';
+import { useWaveform } from '../../audioWave';
 import { clock, pad } from '../../utils/format';
 
 const BAR_COUNT = 36;
@@ -12,6 +12,10 @@ const BAR_COUNT = 36;
 function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
   const projectId = useWorkbench((s) => s.projectId);
   const edges = useWorkbench((s) => s.edges);
+  const currentId = useWorkbench((s) => s.audioCurrentId);
+  const globalPlaying = useWorkbench((s) => s.audioPlaying);
+  const playAudioNode = useWorkbench((s) => s.playAudioNode);
+  const toggleAudioPlay = useWorkbench((s) => s.toggleAudioPlay);
   const hasIncoming = edges.some(
     (edge) => edge.target === id && (edge.data as { kind?: string } | undefined)?.kind === 'audio',
   );
@@ -27,47 +31,16 @@ function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
   const stale = Boolean(candidate) && !busy && run.textHash !== data.textHash;
   const failed = run.status === 'error';
 
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const timeRef = useRef<HTMLSpanElement>(null);
-  const [playing, setPlaying] = useState(false);
   const duration = candidate?.durationSec || 0;
   const bars = useWaveform(candidate, projectId, id, BAR_COUNT, data.textHash || data.text);
-  const paint = useAudioProgress({ audioRef, trackRef, timeRef, duration, playing });
 
-  useEffect(() => {
-    setPlaying(false);
-    paint();
-  }, [candidate?.id, paint]);
+  const isCurrent = currentId === id;
+  const playing = isCurrent && globalPlaying;
 
   const toggle = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) {
-      void audio.play().catch(() => setPlaying(false));
-    } else {
-      audio.pause();
-    }
-  };
-
-  const seekAt = (clientX: number, element: HTMLElement) => {
-    const audio = audioRef.current;
-    if (!audio || !duration) return;
-    const rect = element.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    audio.currentTime = ratio * duration;
-    paint();
-  };
-
-  const startSeek = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('button, a')) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    seekAt(event.clientX, event.currentTarget);
-  };
-
-  const moveSeek = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.buttons !== 1) return;
-    seekAt(event.clientX, event.currentTarget);
+    if (!candidate) return;
+    if (isCurrent) toggleAudioPlay();
+    else playAudioNode(id);
   };
 
   let badge = '';
@@ -78,7 +51,9 @@ function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
   const tone = failed ? 'is-error' : busy ? 'is-running' : stale ? 'is-stale' : '';
 
   return (
-    <div className={`audio-node ${selected ? 'is-selected' : ''} ${tone}`}>
+    <div
+      className={`audio-node ${selected ? 'is-selected' : ''} ${tone} ${playing ? 'is-playing' : ''}`}
+    >
       <Handle
         type="target"
         position={Position.Left}
@@ -121,19 +96,8 @@ function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
             )}
           </button>
 
-          <div
-            ref={trackRef}
-            className={`audio-track nodrag ${candidate ? '' : 'is-empty'}`}
-            onPointerDown={startSeek}
-            onPointerMove={moveSeek}
-            role="presentation"
-          >
+          <div className={`audio-track ${candidate ? '' : 'is-empty'}`}>
             <span className="audio-wave audio-wave-base" aria-hidden="true">
-              {bars.map((height, index) => (
-                <i key={index} style={{ height: `${height}%` }} />
-              ))}
-            </span>
-            <span className="audio-wave audio-wave-fill" aria-hidden="true">
               {bars.map((height, index) => (
                 <i key={index} style={{ height: `${height}%` }} />
               ))}
@@ -141,7 +105,7 @@ function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
             {busy && <span className="audio-scan" aria-hidden="true" />}
           </div>
 
-          <span className="audio-time" ref={timeRef}>
+          <span className="audio-time">
             {candidate ? `${clock(0)} / ${clock(duration)}` : clock(0)}
           </span>
         </div>
@@ -149,23 +113,6 @@ function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
         <div className="audio-text" title={data.text}>
           {data.text}
         </div>
-
-        {candidate && (
-          <audio
-            ref={audioRef}
-            src={candidate.url}
-            preload="metadata"
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onTimeUpdate={paint}
-            onLoadedMetadata={paint}
-            onEnded={(event) => {
-              setPlaying(false);
-              event.currentTarget.currentTime = 0;
-              paint();
-            }}
-          />
-        )}
       </div>
       <Handle
         type="source"

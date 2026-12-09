@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import type { AudioExportsSlice } from './audioExports';
+import type { AudioPlayerSlice } from './audioPlayer';
 import type { AudioSlice } from './audio';
 import type { CanvasSlice } from './canvas';
 import type { ExportsSlice } from './exports';
@@ -15,6 +16,7 @@ export type WorkbenchStore = ThemeSlice &
   UiSlice &
   ShotsSlice &
   AudioSlice &
+  AudioPlayerSlice &
   ExportsSlice &
   AudioExportsSlice &
   SettingsSlice;

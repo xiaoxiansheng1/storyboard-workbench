@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createAudioExportsSlice } from './audioExports';
+import { createAudioPlayerSlice } from './audioPlayer';
 import { createAudioSlice } from './audio';
 import { createCanvasSlice } from './canvas';
 import { createExportsSlice } from './exports';
@@ -20,6 +21,7 @@ export const useWorkbench = create<WorkbenchStore>()((...slice) => ({
   ...createUiSlice(...slice),
   ...createShotsSlice(...slice),
   ...createAudioSlice(...slice),
+  ...createAudioPlayerSlice(...slice),
   ...createExportsSlice(...slice),
   ...createAudioExportsSlice(...slice),
   ...createSettingsSlice(...slice),

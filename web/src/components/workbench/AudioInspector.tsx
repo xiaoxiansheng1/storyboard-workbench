@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useWorkbench } from '../../store';
 import type { AudioData } from '../../types';
 import {
   ChevronRight,
   Download,
-  ListMusic,
   Pause,
   Play,
   Trash2,
@@ -17,7 +16,7 @@ import { Select, type SelectBadgeTone, type SelectOption } from '../common/Selec
 import { Slider } from '../common/Slider';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
 import { Textarea } from '../ui/textarea';
-import { useAudioProgress, useWaveform } from '../../audioWave';
+import { useWaveform } from '../../audioWave';
 import { clock, pad } from '../../utils/format';
 
 const BAR_COUNT = 52;
@@ -29,28 +28,32 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const projectId = useWorkbench((s) => s.projectId);
   const selectNode = useWorkbench((s) => s.selectNode);
   const setSettingsOpen = useWorkbench((s) => s.setSettingsOpen);
-  const audioPlayerOpen = useWorkbench((s) => s.audioPlayerOpen);
-  const setAudioPlayerOpen = useWorkbench((s) => s.setAudioPlayerOpen);
   const patchAudioNode = useWorkbench((s) => s.patchAudioNode);
   const generateAudio = useWorkbench((s) => s.generateAudio);
   const selectAudioCandidate = useWorkbench((s) => s.selectAudioCandidate);
   const clearAudioRun = useWorkbench((s) => s.clearAudioRun);
   const deleteAudioNode = useWorkbench((s) => s.deleteAudioNode);
 
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const timeRef = useRef<HTMLSpanElement>(null);
-  const autoplayRef = useRef<string | null>(null);
+  const currentId = useWorkbench((s) => s.audioCurrentId);
+  const globalPlaying = useWorkbench((s) => s.audioPlaying);
+  const audioProgress = useWorkbench((s) => s.audioProgress);
+  const volume = useWorkbench((s) => s.audioVolume);
+  const muted = useWorkbench((s) => s.audioMuted);
+  const playAudioNode = useWorkbench((s) => s.playAudioNode);
+  const toggleAudioPlay = useWorkbench((s) => s.toggleAudioPlay);
+  const setAudioVolume = useWorkbench((s) => s.setAudioVolume);
+  const setAudioMuted = useWorkbench((s) => s.setAudioMuted);
+
   const [text, setText] = useState(data.text);
   const [speaker, setSpeaker] = useState(data.speaker || '');
   const [contextText, setContextText] = useState(data.contextText || '');
   const [overrideOpen, setOverrideOpen] = useState(Boolean(data.speaker || data.contextText));
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
   const [candidatesOpen, setCandidatesOpen] = useState(run.candidates.length > 1);
+
+  const isCurrent = currentId === node.id;
+  const playing = isCurrent && globalPlaying;
 
   const busy = run.status === 'queued' || run.status === 'running';
   const candidate =
@@ -105,23 +108,13 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const working = busy || submitting;
 
   const bars = useWaveform(candidate, projectId, node.id, BAR_COUNT, data.textHash || data.text);
-  const paint = useAudioProgress({
-    audioRef,
-    trackRef,
-    timeRef,
-    duration,
-    playing,
-    showTotal: false,
-  });
 
   useEffect(() => {
     setText(data.text);
     setSpeaker(data.speaker || '');
     setContextText(data.contextText || '');
     setOverrideOpen(Boolean(data.speaker || data.contextText));
-    setPlaying(false);
-    paint();
-  }, [node.id, paint]);
+  }, [node.id, data.text, data.speaker, data.contextText]);
 
   const hasManyCandidates = run.candidates.length > 1;
   useEffect(() => {
@@ -131,25 +124,6 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   useEffect(() => {
     if (busy) setSubmitting(false);
   }, [busy]);
-
-  useEffect(() => {
-    setPlaying(false);
-    paint();
-  }, [candidate?.id, paint]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) audio.volume = muted ? 0 : volume;
-  }, [volume, muted, candidate?.id]);
-
-  useEffect(() => {
-    if (autoplayRef.current !== candidate?.id) return;
-    autoplayRef.current = null;
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = 0;
-    void audio.play().catch(() => setPlaying(false));
-  }, [candidate?.id]);
 
   const providerDisplay = (provider?: string) =>
     provider === 'volcengine'
@@ -177,30 +151,9 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
                 : '未生成';
 
   const toggle = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) void audio.play().catch(() => setPlaying(false));
-    else audio.pause();
-  };
-
-  const seekAt = (clientX: number, element: HTMLElement) => {
-    const audio = audioRef.current;
-    if (!audio || !duration) return;
-    const rect = element.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    audio.currentTime = ratio * duration;
-    paint();
-  };
-
-  const startSeek = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('button, a')) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    seekAt(event.clientX, event.currentTarget);
-  };
-
-  const moveSeek = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.buttons !== 1) return;
-    seekAt(event.clientX, event.currentTarget);
+    if (!candidate) return;
+    if (isCurrent) toggleAudioPlay();
+    else playAudioNode(node.id);
   };
 
   const save = async () => {
@@ -241,7 +194,6 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
     if (!window.confirm(`删除音频节点 ${pad(data.no)}？生成的音频也会一并删除。`)) {
       return;
     }
-    audioRef.current?.pause();
     void deleteAudioNode(node.id);
   };
 
@@ -269,19 +221,8 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
 
       <div className="inspector-scroll">
         <section className="audio-hero">
-          <div
-            ref={trackRef}
-            className={`audio-hero-wave nodrag ${candidate ? '' : 'is-empty'}`}
-            onPointerDown={startSeek}
-            onPointerMove={moveSeek}
-            role="presentation"
-          >
+          <div className={`audio-hero-wave ${candidate ? '' : 'is-empty'}`}>
             <span className="audio-wave audio-wave-base" aria-hidden="true">
-              {bars.map((height, index) => (
-                <i key={index} style={{ height: `${height}%` }} />
-              ))}
-            </span>
-            <span className="audio-wave audio-wave-fill" aria-hidden="true">
               {bars.map((height, index) => (
                 <i key={index} style={{ height: `${height}%` }} />
               ))}
@@ -294,7 +235,7 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
               <button
                 type="button"
                 className="audio-hero-volbtn"
-                onClick={() => setMuted((value) => !value)}
+                onClick={() => setAudioMuted(!muted)}
                 title={muted ? '取消静音' : '静音'}
                 aria-label={muted ? '取消静音' : '静音'}
               >
@@ -310,16 +251,14 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
                 keyStep={0.05}
                 formatValue={(next) => `${Math.round(next * 100)}%`}
                 onChange={(next) => {
-                  setVolume(next);
-                  if (next > 0) setMuted(false);
+                  setAudioVolume(next);
+                  if (next > 0) setAudioMuted(false);
                 }}
               />
             </div>
 
             <div className="audio-hero-transport">
-              <span className="audio-hero-time" ref={timeRef}>
-                {clock(0)}
-              </span>
+              <span className="audio-hero-time">{clock(isCurrent ? audioProgress : 0)}</span>
               <button
                 type="button"
                 className="audio-play audio-play-lg"
@@ -341,47 +280,19 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
 
             <div className="audio-hero-actions">
               {candidate && (
-                <>
-                  <button
-                    type="button"
-                    className={`audio-hero-download${audioPlayerOpen ? ' is-active' : ''}`}
-                    onClick={() => setAudioPlayerOpen(!audioPlayerOpen)}
-                    title={audioPlayerOpen ? '关闭连播试听' : '从当前节点连续试听整条音频链'}
-                    aria-label={audioPlayerOpen ? '关闭连播试听' : '从当前节点连续试听'}
-                    aria-pressed={audioPlayerOpen}
-                  >
-                    <ListMusic size={14} />
-                  </button>
-                  <a
-                    className="audio-hero-download"
-                    href={candidate.url}
-                    download={candidate.filename || undefined}
-                    title="下载当前音频"
-                    aria-label="下载当前音频"
-                  >
-                    <Download size={14} />
-                  </a>
-                </>
+                <a
+                  className="audio-hero-download"
+                  href={candidate.url}
+                  download={candidate.filename || undefined}
+                  title="下载当前音频"
+                  aria-label="下载当前音频"
+                >
+                  <Download size={14} />
+                </a>
               )}
             </div>
           </div>
 
-          {candidate && (
-            <audio
-              ref={audioRef}
-              src={candidate.url}
-              preload="metadata"
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onTimeUpdate={paint}
-              onLoadedMetadata={paint}
-              onEnded={(event) => {
-                setPlaying(false);
-                event.currentTarget.currentTime = 0;
-                paint();
-              }}
-            />
-          )}
         </section>
 
         <div className="deck">
@@ -555,14 +466,12 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
                         className="audio-candidate-play"
                         onClick={() => {
                           if (selected) {
-                            const audio = audioRef.current;
-                            if (!audio) return;
-                            if (audio.paused) void audio.play().catch(() => setPlaying(false));
-                            else audio.pause();
+                            toggle();
                             return;
                           }
-                          autoplayRef.current = item.id;
-                          void selectAudioCandidate(node.id, item.id);
+                          void selectAudioCandidate(node.id, item.id).then(() =>
+                            playAudioNode(node.id),
+                          );
                         }}
                         title={rowPlaying ? '暂停' : '播放这条候选'}
                         aria-label={rowPlaying ? '暂停' : '播放这条候选'}

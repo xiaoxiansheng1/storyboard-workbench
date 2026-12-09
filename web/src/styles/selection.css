@@ -179,7 +179,7 @@
 }
 
 /* =========================================================
-   音频链连续试听条
+   底部音频播放器（全局唯一）
    ========================================================= */
 
 .chain-player {
@@ -329,4 +329,35 @@
 
 .chain-player audio {
   display: none;
+}
+
+/* 入场：从底部滑上来；出场：反向滑下去 */
+.chain-player.is-entering {
+  animation: player-enter 0.24s ease-out;
+}
+
+.chain-player.is-leaving {
+  animation: player-leave 0.2s ease-in forwards;
+}
+
+@keyframes player-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 28px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes player-leave {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 28px);
+  }
 }

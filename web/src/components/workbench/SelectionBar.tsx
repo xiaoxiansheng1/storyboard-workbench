@@ -9,24 +9,20 @@ export const SelectionBar = memo(function SelectionBar() {
   const setBatchOpen = useWorkbench((s) => s.setBatchOpen);
   const clearSelection = useWorkbench((s) => s.clearSelection);
   const batchAudio = useWorkbench((s) => s.batchAudio);
-  const audioPlayerOpen = useWorkbench((s) => s.audioPlayerOpen);
-  const setAudioPlayerOpen = useWorkbench((s) => s.setAudioPlayerOpen);
   // 只订阅选中数量：拖动期间选中集合不变，选择栏不随每帧重渲染；id 在点击时再取
   const picked = useWorkbench(
     useShallow((s) => {
       let shots = 0;
       let audio = 0;
-      let voicedAudio = 0;
       for (const node of s.nodes) {
         if (!node.selected) continue;
         if (node.type === 'audio') {
           audio += 1;
-          if (node.data.run.candidates.length) voicedAudio += 1;
         } else {
           shots += 1;
         }
       }
-      return { shots, audio, voicedAudio };
+      return { shots, audio };
     }),
   );
 
@@ -52,15 +48,6 @@ export const SelectionBar = memo(function SelectionBar() {
       <Button type="button" className="selection-action" onClick={clearSelection} disabled={!count}>
         取消选择
       </Button>
-      {picked.voicedAudio > 0 && (
-        <Button
-          type="button"
-          className="selection-action"
-          onClick={() => setAudioPlayerOpen(!audioPlayerOpen)}
-        >
-          {audioPlayerOpen ? '关闭连播' : '连播试听'}
-        </Button>
-      )}
       {picked.audio > 0 && (
         <Button
           type="button"
