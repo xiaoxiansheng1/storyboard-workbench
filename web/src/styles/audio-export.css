@@ -305,32 +305,76 @@
   cursor: inherit;
 }
 
+/* 合成结果预览条：与底部播放器同款的迷你控件，替掉原生 <audio> 的灰胶囊 */
 .audio-result-player {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-3);
+  gap: 11px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
 }
 
-.audio-result-glyph {
+.audio-result-play {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex: none;
-  border-radius: 8px;
-  background: var(--audio-soft);
-  color: var(--audio);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--audio);
+  color: var(--surface);
+  cursor: pointer;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--audio) 32%, transparent);
+  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
-.audio-result-player audio {
+.audio-result-play:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.audio-result-play:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.audio-result-track {
   flex: 1;
   min-width: 0;
-  height: 32px;
+}
+
+.audio-result-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.audio-result-time b {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.audio-result-time i {
+  font-style: normal;
+  color: var(--dim);
+}
+
+/* 只保留解码播放，视觉交给上面的自定义按钮 */
+.audio-result-player audio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .audio-url-row {
@@ -620,22 +664,24 @@
 
 .audio-export-stat {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 30px;
+  min-height: 34px;
   padding: 0 2px;
   border-bottom: 1px solid var(--line);
 }
 
 .audio-export-stat span {
   font-size: 11px;
+  line-height: 1;
   color: var(--muted);
 }
 
 .audio-export-stat b {
   font-family: var(--font-display);
   font-size: 12.5px;
+  line-height: 1;
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -698,8 +744,8 @@
 }
 
 .audio-export-result {
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
   background: var(--surface);
   overflow: hidden;
 }
@@ -709,38 +755,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 11px;
-  border-bottom: 1px solid var(--line);
+  padding: 9px 12px;
 }
 
 .audio-export-result-title {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
-  color: var(--text-2);
-}
-
-.audio-export-result-badge {
-  font-size: 10.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.audio-export-result .audio-result-player {
-  margin: 9px 11px 0;
-}
-
-.audio-export-result .audio-result-player audio {
-  height: 30px;
-}
-
-.audio-export-result-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 11px;
-  font-size: 11px;
-  color: var(--muted);
+  color: var(--text);
 }
 
 .audio-export-download {
@@ -748,13 +769,13 @@
   align-items: center;
   gap: 5px;
   flex: none;
-  height: 26px;
-  padding: 0 11px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--btn-bg);
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 11px;
   text-decoration: none;
 }
 
@@ -762,6 +783,10 @@
   background: var(--btn-hover);
   border-color: var(--line-3);
   color: var(--text);
+}
+
+.audio-export-download svg {
+  color: var(--audio);
 }
 
 .audio-export-history {

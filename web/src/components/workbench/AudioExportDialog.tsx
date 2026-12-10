@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AudioLines, Download, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Pause, Play, RotateCcw } from 'lucide-react';
 import { useWorkbench } from '../../store';
 import type {
   AudioData,
@@ -154,6 +154,98 @@ function pauseNote(job: AudioExportJob): string {
 }
 
 const SILENCE_PEAK = 0.08;
+
+/**
+ * 合成结果预览条：原生 <audio controls> 在深色卡片里是个格格不入的灰胶囊，
+ * 这里换成与底部播放器同款的迷你控件（播放按钮 + 可拖动进度 + 时间）。
+ */
+function ResultPlayer({ src, durationSec }: { src: string; durationSec: number }) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(durationSec);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setPlaying(false);
+    setTime(0);
+    setFailed(false);
+    setDuration(durationSec);
+  }, [src, durationSec]);
+
+  const toggle = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(() => setPlaying(false));
+    else audio.pause();
+  };
+
+  const seek = (next: number) => {
+    const audio = audioRef.current;
+    const clamped = Math.max(0, Math.min(duration || next, next));
+    if (audio) audio.currentTime = clamped;
+    setTime(clamped);
+  };
+
+  return (
+    <div className="audio-result-player">
+      <button
+        type="button"
+        className="audio-result-play"
+        onClick={toggle}
+        disabled={failed}
+        title={playing ? '暂停' : '播放'}
+        aria-label={playing ? '暂停' : '播放'}
+      >
+        {playing ? <Pause size={13} /> : <Play size={13} />}
+      </button>
+      <div className="audio-result-track">
+        <Slider
+          label="预览进度"
+          value={Math.min(time, duration || time)}
+          min={0}
+          max={Math.max(0.01, duration)}
+          step={0.05}
+          keyStep={1}
+          disabled={failed || !duration}
+          formatValue={(value) => clock(value)}
+          onChange={seek}
+        />
+      </div>
+      <span className="audio-result-time">
+        {failed ? (
+          '预览加载失败'
+        ) : (
+          <>
+            <b>{clock(time)}</b>
+            <i>/</i>
+            {duration ? clock(duration) : '—'}
+          </>
+        )}
+      </span>
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+        onLoadedMetadata={(event) => {
+          const next = Number(event.currentTarget.duration);
+          if (Number.isFinite(next) && next > 0) setDuration(next);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          setTime(0);
+        }}
+        onError={() => {
+          setPlaying(false);
+          setFailed(true);
+        }}
+      />
+    </div>
+  );
+}
 
 function estimateClipSeconds(
   candidate: { durationSec: number; peaks?: number[] },
@@ -427,18 +519,6 @@ export function AudioExportDialog() {
             <div className="audio-export-result">
               <div className="audio-export-result-head">
                 <span className="audio-export-result-title">合成结果</span>
-                <span className="audio-export-result-badge">{jobSummary(job)}</span>
-              </div>
-              <div className="audio-result-player">
-                <span className="audio-result-glyph">
-                  <AudioLines size={16} />
-                </span>
-                <audio key={src} src={src} controls preload="metadata" />
-              </div>
-              <div className="audio-export-result-foot">
-                <span>
-                  {job.nodes} 条 · {clock(job.durationSec)} · {formatSize(job.size)}
-                </span>
                 <a
                   className="audio-export-download"
                   href={job.url!}
@@ -448,6 +528,7 @@ export function AudioExportDialog() {
                   下载音频
                 </a>
               </div>
+              <ResultPlayer src={src} durationSec={Number(job.durationSec) || 0} />
             </div>
           )}
 
@@ -465,8 +546,8 @@ export function AudioExportDialog() {
                     {formatDateTime(item.createdAt)}
                   </span>
                   <span className="audio-export-history-meta">
-                    {String(item.options.format || 'mp3').toUpperCase()} · {item.nodes} 条 ·{' '}
-                    {clock(item.durationSec)} · {formatSize(item.size)}
+                    {String(item.options.format || 'mp3').toUpperCase()} · {clock(item.durationSec)}
+                    · {formatSize(item.size)}
                     {pauseNote(item)}
                   </span>
                   <span className={`audio-export-history-status ${item.status}`}>
