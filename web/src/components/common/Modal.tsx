@@ -41,7 +41,8 @@ export function Modal({
             if (closeDisabled) event.preventDefault();
           }}
           onInteractOutside={(event) => {
-            if (closeDisabled) event.preventDefault();
+            // 点遮罩一律不关闭：只能走关闭按钮、Esc 或底部按钮，避免误触丢掉弹框里的状态
+            event.preventDefault();
           }}
         >
           <header className={styles.head}>

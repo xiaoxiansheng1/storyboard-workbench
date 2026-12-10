@@ -21,6 +21,32 @@ const PAUSE_PRESETS = {
   tight: { threshold: 0.4, target: 0.2 },
 };
 
+const FILENAME_MAX = 80;
+
+// 只留安全字符：去扩展名、去路径分隔符与控制字符，避免写到目录外或覆盖系统文件
+function sanitizeBaseName(raw) {
+  const base = String(raw || '')
+    .replace(/\.(mp3|wav)$/i, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, FILENAME_MAX)
+    .trim();
+  return path.basename(base);
+}
+
+// 自定义文件名可能和历史导出撞名，撞名时追加序号，避免覆盖掉以前的导出文件
+function uniqueFilename(dir, base, ext) {
+  let name = `${base}.${ext}`;
+  let index = 2;
+  while (fs.existsSync(path.join(dir, name))) {
+    name = `${base}-${index}.${ext}`;
+    index += 1;
+  }
+  return name;
+}
+
 function normalizeOptions(raw = {}) {
   const format = raw.format === 'wav' ? 'wav' : 'mp3';
   const gapSec = roundTo(clampNumber(raw.gapSec, 0, 2, 0), 1);
@@ -65,6 +91,7 @@ function normalizeOptions(raw = {}) {
       pauseTargetSec,
       allowMissing: Boolean(raw.allowMissing),
       nodeIds,
+      filename: sanitizeBaseName(raw.filename),
     },
   };
 }
@@ -347,7 +374,9 @@ export function createAudioExports({
       parts.push(`[cat]${chain.join(',')}[out]`);
 
       const ext = options.format === 'wav' ? 'wav' : 'mp3';
-      const filename = `audio-${fileTimestamp(new Date(job.createdAt))}-${job.id.slice(-4)}.${ext}`;
+      const filename = options.filename
+        ? uniqueFilename(exportDir, options.filename, ext)
+        : `audio-${fileTimestamp(new Date(job.createdAt))}-${job.id.slice(-4)}.${ext}`;
       const output = path.join(exportDir, filename);
 
       args.push(

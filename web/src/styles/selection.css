@@ -45,10 +45,54 @@
 }
 
 .selection-bar .selection-action {
+  width: 26px;
   height: 26px;
-  padding: 0 9px;
-  font-size: 11.5px;
+  padding: 0;
+  border: 0;
   border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  flex: none;
+}
+
+.selection-bar .selection-action:hover:not(:disabled) {
+  background: var(--btn-hover);
+  color: var(--text);
+}
+
+.selection-bar .selection-action.is-danger {
+  color: var(--danger);
+}
+
+.selection-bar .selection-action.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+/* 删除确认弹框 */
+.selection-confirm-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+
+.selection-confirm-text b {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+/* 弹框底部的删除按钮：用属性选择器加一层特异性，压过 Button 自身样式 */
+[data-modal-actions] .selection-confirm-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+[data-modal-actions] .selection-confirm-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
 }
 
 .batch-stats {

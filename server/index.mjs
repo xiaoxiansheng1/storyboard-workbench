@@ -1037,6 +1037,47 @@ projectRouter.patch('/nodes/positions', (req, res) => {
   res.json({ updated });
 });
 
+// 批量删除镜头与音频节点，生成的图片/音频随节点目录一起清理
+projectRouter.post('/nodes/delete', (req, res) => {
+  const { store, jobs, audioJobs } = req.project;
+  const ids = Array.isArray(req.body?.ids)
+    ? [...new Set(req.body.ids.map((id) => String(id || '')).filter(Boolean))]
+    : [];
+  if (!ids.length) {
+    res.status(400).json({ error: '缺少要删除的节点 id' });
+    return;
+  }
+
+  const removed = [];
+  for (const id of ids) {
+    const node = store.node(id);
+    if (!node) continue;
+    // 先停掉排队/进行中的任务，避免任务收尾时把已删节点写回内存或重新落盘
+    (node.type === 'audio' ? audioJobs : jobs).cancel(node.id);
+    store.removeNode(node.id);
+    try {
+      fs.rmSync(path.join(store.assetsDir, node.id), { recursive: true, force: true });
+    } catch (error) {
+      // 素材目录被占用时只记日志，节点本身已经删掉，不影响画布
+      console.error(`[nodes] 清理 ${node.id} 的素材目录失败:`, error?.message || error);
+    }
+    removed.push(node.id);
+  }
+
+  if (!removed.length) {
+    res.status(404).json({ error: '节点不存在' });
+    return;
+  }
+
+  const removedSet = new Set(removed);
+  store.data.edges = store.data.edges.filter(
+    (edge) => !removedSet.has(edge.source) && !removedSet.has(edge.target),
+  );
+  const nodes = renumberAudio(store.data.nodes);
+  store.save();
+  res.json({ ok: true, removed, nodes, edges: store.data.edges });
+});
+
 projectRouter.patch('/nodes/:id', (req, res) => {
   const { store } = req.project;
   const node = store.node(req.params.id);

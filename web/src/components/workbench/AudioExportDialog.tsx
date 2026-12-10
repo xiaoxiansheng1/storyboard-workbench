@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AudioLines, Download } from 'lucide-react';
+import { AudioLines, Download, RotateCcw } from 'lucide-react';
 import { useWorkbench } from '../../store';
 import type {
   AudioData,
@@ -18,6 +18,10 @@ import { clock, formatDateTime, formatSize, pad } from '../../utils/format';
 import { clampOr, roundTo } from '../../utils/number';
 
 type PauseMode = AudioPauseMode;
+
+// 服务端固定按 44.1kHz 输出，用它估算文件大小
+const SAMPLE_RATE = 44100;
+const FILENAME_MAX = 80;
 
 const FORMAT_OPTIONS: { value: AudioFormat; label: string }[] = [
   { value: 'mp3', label: 'MP3' },
@@ -73,6 +77,7 @@ interface Settings {
   pauseMode: PauseMode;
   pauseThresholdSec: number;
   pauseTargetSec: number;
+  filename: string;
 }
 
 const DEFAULTS: Settings = {
@@ -86,6 +91,7 @@ const DEFAULTS: Settings = {
   pauseMode: 'standard',
   pauseThresholdSec: 0.6,
   pauseTargetSec: 0.3,
+  filename: '',
 };
 
 function loadSettings(): Settings {
@@ -110,6 +116,7 @@ function loadSettings(): Settings {
     pauseMode,
     pauseThresholdSec: roundTo(clampOr(raw.pauseThresholdSec, 0.3, 2, 0.6), 1),
     pauseTargetSec: roundTo(clampOr(raw.pauseTargetSec, 0.1, 1, 0.3), 1),
+    filename: typeof raw.filename === 'string' ? raw.filename.slice(0, FILENAME_MAX) : '',
   };
 }
 
@@ -200,6 +207,7 @@ export function AudioExportDialog() {
   const [pauseMode, setPauseMode] = useState<PauseMode>(saved.pauseMode);
   const [pauseThresholdSec, setPauseThresholdSec] = useState(saved.pauseThresholdSec);
   const [pauseTargetSec, setPauseTargetSec] = useState(saved.pauseTargetSec);
+  const [filename, setFilename] = useState(saved.filename);
   const [allowMissing, setAllowMissing] = useState(false);
 
   useEffect(() => {
@@ -227,9 +235,19 @@ export function AudioExportDialog() {
     return { total: clips + missing.length, clips, duration, missing };
   }, [nodes, gapSec, pauseMode, pauseThresholdSec, pauseTargetSec]);
 
+  // 按当前参数估算体积：MP3 走码率，WAV 走 采样率 × 位深 × 声道
+  const estimatedSize = useMemo(() => {
+    if (!summary.duration) return 0;
+    if (format === 'wav') {
+      return Math.round(summary.duration * SAMPLE_RATE * (bits / 8) * channels);
+    }
+    return Math.round((summary.duration * bitrate * 1000) / 8);
+  }, [summary.duration, format, bits, bitrate, channels]);
+
   if (!open) return null;
 
   const running = job?.status === 'queued' || job?.status === 'running';
+  const locked = running || starting;
   const missing = Array.from(new Set([...summary.missing, ...missingFromServer])).sort(
     (a, b) => a - b,
   );
@@ -240,6 +258,16 @@ export function AudioExportDialog() {
   const src = job?.url
     ? `${job.url}?v=${job.finishedAt ? Date.parse(job.finishedAt) || job.id : job.id}`
     : null;
+
+  const specText = [
+    format.toUpperCase(),
+    format === 'wav' ? `${bits}bit` : `${bitrate}k`,
+    channels === 2 ? '立体声' : '单声道',
+    clock(summary.duration),
+    estimatedSize ? `约 ${formatSize(estimatedSize)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const choosePause = (mode: PauseMode) => {
     setPauseMode(mode);
@@ -260,6 +288,19 @@ export function AudioExportDialog() {
     setPauseTargetSec(Math.min(next, Math.max(0.1, roundTo(pauseThresholdSec - 0.1, 1))));
   };
 
+  const resetDefaults = () => {
+    setFormat(DEFAULTS.format);
+    setGapSec(DEFAULTS.gapSec);
+    setGainDb(DEFAULTS.gainDb);
+    setEnhance(DEFAULTS.enhance);
+    setBitrate(DEFAULTS.bitrate);
+    setBits(DEFAULTS.bits);
+    setChannels(DEFAULTS.channels);
+    setPauseMode(DEFAULTS.pauseMode);
+    setPauseThresholdSec(DEFAULTS.pauseThresholdSec);
+    setPauseTargetSec(DEFAULTS.pauseTargetSec);
+  };
+
   const start = () => {
     const settings: Settings = {
       format,
@@ -272,6 +313,7 @@ export function AudioExportDialog() {
       pauseMode,
       pauseThresholdSec,
       pauseTargetSec,
+      filename: filename.trim(),
     };
     writeStoredJson('local', STORAGE_KEY, settings);
     void startAudioExport({
@@ -284,288 +326,342 @@ export function AudioExportDialog() {
   return (
     <Modal
       title="合成音频"
+      size="lg"
+      className="audio-export-modal"
       onClose={() => setOpen(false)}
       footer={
-        !running ? (
-          <>
-            <Button type="button" onClick={() => setOpen(false)}>
-              关闭
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              disabled={!canStart}
-              aria-busy={starting || undefined}
-              onClick={start}
-            >
-              {starting ? '提交中…' : done ? '重新合成' : '开始合成'}
-            </Button>
-          </>
-        ) : undefined
-      }
-    >
-      <div className="export-stats">
-        <div className="export-stat">
-          <span>音频节点</span>
-          <b>{summary.total}</b>
-        </div>
-        <div className="export-stat">
-          <span>可合成</span>
-          <b>{summary.clips}</b>
-        </div>
-        <div className="export-stat">
-          <span>预计</span>
-          <b>{clock(summary.duration)}</b>
-        </div>
-      </div>
-
-      {running && job && (
-        <div className="export-progress">
-          <div className="export-progress-top">
-            <span className="export-pulse" />
-            <div className="export-progress-text">
-              <b>{job.stage}</b>
-              <span>{jobSummary(job)}</span>
-            </div>
-            <span className="export-percent">
-              {job.progress}
-              <i>%</i>
-            </span>
-          </div>
-          <div className="export-bar">
-            <i style={{ width: `${Math.max(2, job.progress)}%` }} />
-          </div>
-          <div className="export-progress-foot">
-            <span>可以关闭弹窗，合成会在后台继续</span>
-            <Button
-              type="button"
-              className="export-cancel"
-              onClick={() => void cancelAudioExport(job.id)}
-            >
-              取消合成
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {!running && done && job && src && (
-        <div className="export-result">
-          <div className="export-result-head">
-            <span className="export-result-title">合成结果</span>
-            <span className="export-result-badge">{jobSummary(job)}</span>
-          </div>
-          <div className="audio-result-player">
-            <span className="audio-result-glyph">
-              <AudioLines size={16} />
-            </span>
-            <audio key={src} src={src} controls preload="metadata" />
-          </div>
-          <div className="export-result-foot">
-            <span>
-              {job.nodes} 条 · {clock(job.durationSec)} · {formatSize(job.size)}
-            </span>
-            <a className="export-download" href={job.url!} download={job.filename || undefined}>
-              <Download size={13} />
-              下载音频
-            </a>
-          </div>
-        </div>
-      )}
-
-      {!running && missing.length > 0 && (
-        <div className="export-warn">
-          <div className="export-warn-title">还有 {missing.length} 个音频节点没有生成</div>
-          <div className="export-warn-list">
-            {missing.slice(0, 12).map((no) => (
-              <span key={no}>音频 {pad(no)}</span>
-            ))}
-            {missing.length > 12 && <span>等 {missing.length} 个</span>}
-          </div>
-          <label className="export-check">
-            <input
-              type="checkbox"
-              checked={allowMissing}
-              onChange={(event) => setAllowMissing(event.target.checked)}
-            />
-            <span>跳过这些节点，只合成已生成的音频</span>
-          </label>
-        </div>
-      )}
-
-      {!running && error && <div className="export-error">{error}</div>}
-
-      {!running && job?.status === 'error' && !error && (
-        <div className="export-error">{job.error || '合成失败'}</div>
-      )}
-
-      {!running && (
-        <div className="export-options">
-          <div className="export-options-title">导出设置</div>
-
-          <div className="export-option">
-            <span className="export-option-label">格式</span>
-            <Segmented
-              label="格式"
-              options={FORMAT_OPTIONS}
-              value={format}
-              disabled={starting}
-              compact
-              onChange={(value) => setFormat(value)}
-            />
-          </div>
-
-          <div className="export-option">
-            <span className="export-option-label">节点间隔</span>
-            <div className="export-slider">
-              <Slider
-                label="节点间隔"
-                value={gapSec}
-                min={0}
-                max={2}
-                step={0.1}
-                disabled={starting}
-                formatValue={(value) => (value === 0 ? '无缝' : `${value.toFixed(1)} 秒`)}
-                onChange={setGapSec}
-              />
-              <span className="export-slider-value">
-                {gapSec === 0 ? '无缝' : `${gapSec.toFixed(1)}s`}
-              </span>
-            </div>
-          </div>
-
-          <div className="export-option">
-            <span className="export-option-label">音量</span>
-            <div className="export-slider">
-              <Slider
-                label="音量"
-                value={gainDb}
-                min={-12}
-                max={12}
-                step={0.5}
-                keyStep={1}
-                disabled={starting}
-                formatValue={(value) =>
-                  value === 0 ? '原声' : `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`
-                }
-                onChange={setGainDb}
-              />
-              <span className="export-slider-value">
-                {gainDb === 0 ? '0 dB' : `${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB`}
-              </span>
-            </div>
-          </div>
-
-          <div className="export-option">
-            <span className="export-option-label">停顿整理</span>
-            <Segmented
-              label="停顿整理"
-              options={PAUSE_OPTIONS}
-              value={pauseMode}
-              disabled={starting}
-              compact
-              onChange={choosePause}
-            />
-          </div>
-
-          {pauseMode === 'custom' && (
+        <div className="audio-export-foot">
+          {running && job ? (
             <>
-              <div className="export-option">
-                <span className="export-option-label">长停顿</span>
-                <div className="export-slider">
-                  <Slider
-                    label="长停顿判定"
-                    value={pauseThresholdSec}
-                    min={0.3}
-                    max={2}
-                    step={0.1}
-                    disabled={starting}
-                    formatValue={(value) => `超过 ${value.toFixed(1)} 秒`}
-                    onChange={changePauseThreshold}
-                  />
-                  <span className="export-slider-value">≥{pauseThresholdSec.toFixed(1)}s</span>
+              <div className="audio-export-foot-progress">
+                <div className="audio-export-foot-text">
+                  <b>{job.stage}</b>
+                  <span>{jobSummary(job)}</span>
+                </div>
+                <div className="audio-export-bar">
+                  <i style={{ width: `${Math.max(2, job.progress)}%` }} />
                 </div>
               </div>
-              <div className="export-option">
-                <span className="export-option-label">压缩到</span>
-                <div className="export-slider">
-                  <Slider
-                    label="停顿压缩到"
-                    value={pauseTargetSec}
-                    min={0.1}
-                    max={1}
-                    step={0.1}
-                    disabled={starting}
-                    formatValue={(value) => `${value.toFixed(1)} 秒`}
-                    onChange={changePauseTarget}
-                  />
-                  <span className="export-slider-value">{pauseTargetSec.toFixed(1)}s</span>
-                </div>
+              <span className="audio-export-percent">
+                {job.progress}
+                <i>%</i>
+              </span>
+              <Button type="button" onClick={() => void cancelAudioExport(job.id)}>
+                取消合成
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="audio-export-spec">
+                <span className="audio-export-spec-main">{specText}</span>
+              </div>
+              <div className="audio-export-foot-actions">
+                <Button type="button" onClick={() => setOpen(false)}>
+                  关闭
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!canStart}
+                  aria-busy={starting || undefined}
+                  onClick={start}
+                >
+                  {starting ? '提交中…' : done ? '重新合成' : '开始合成'}
+                </Button>
               </div>
             </>
           )}
-
-          <div className="export-option">
-            <span className="export-option-label">音质处理</span>
-            <Segmented
-              label="音质处理"
-              options={ENHANCE_OPTIONS}
-              value={enhance}
-              disabled={starting}
-              compact
-              onChange={(value) => setEnhance(value)}
-            />
-          </div>
-
-          <div className="export-option">
-            <span className="export-option-label">{format === 'wav' ? '位深' : '码率'}</span>
-            <Segmented
-              label={format === 'wav' ? '位深' : '码率'}
-              options={format === 'wav' ? BITS_OPTIONS : BITRATE_OPTIONS}
-              value={format === 'wav' ? bits : bitrate}
-              disabled={starting}
-              compact
-              onChange={(value) => {
-                if (format === 'wav') setBits(value);
-                else setBitrate(value);
-              }}
-            />
-          </div>
-
-          <div className="export-option">
-            <span className="export-option-label">声道</span>
-            <Segmented
-              label="声道"
-              options={CHANNEL_OPTIONS}
-              value={channels}
-              disabled={starting}
-              compact
-              onChange={(value) => setChannels(value)}
-            />
-          </div>
         </div>
-      )}
+      }
+    >
+      <div className="audio-export-layout">
+        <aside className="audio-export-side">
+          <div className="audio-export-summary">
+            <div className="audio-export-stat">
+              <span>音频节点</span>
+              <b>{summary.total}</b>
+            </div>
+            <div className="audio-export-stat">
+              <span>可合成</span>
+              <b>{summary.clips}</b>
+            </div>
+            <div className="audio-export-stat">
+              <span>预计时长</span>
+              <b>{clock(summary.duration)}</b>
+            </div>
+            <div className="audio-export-stat">
+              <span>预计大小</span>
+              <b>{estimatedSize ? formatSize(estimatedSize) : '—'}</b>
+            </div>
+          </div>
 
-      {!running && recent.length > 0 && (
-        <div className="export-history">
-          <div className="export-history-title">最近合成</div>
-          {recent.map((item) => (
+          {!running && missing.length > 0 && (
+            <div className="audio-export-warn">
+              <div className="audio-export-warn-head">
+                <span className="audio-export-warn-title">{missing.length} 个节点未生成</span>
+                <label className="audio-export-check">
+                  <input
+                    type="checkbox"
+                    checked={allowMissing}
+                    onChange={(event) => setAllowMissing(event.target.checked)}
+                  />
+                  <span>跳过未生成</span>
+                </label>
+              </div>
+              <div className="audio-export-warn-list">
+                {missing.slice(0, 10).map((no) => (
+                  <span key={no}>音频 {pad(no)}</span>
+                ))}
+                {missing.length > 10 && <span>等 {missing.length} 个</span>}
+              </div>
+            </div>
+          )}
+
+          {!running && error && <div className="audio-export-error">{error}</div>}
+
+          {!running && job?.status === 'error' && !error && (
+            <div className="audio-export-error">{job.error || '合成失败'}</div>
+          )}
+
+          {!running && done && job && src && (
+            <div className="audio-export-result">
+              <div className="audio-export-result-head">
+                <span className="audio-export-result-title">合成结果</span>
+                <span className="audio-export-result-badge">{jobSummary(job)}</span>
+              </div>
+              <div className="audio-result-player">
+                <span className="audio-result-glyph">
+                  <AudioLines size={16} />
+                </span>
+                <audio key={src} src={src} controls preload="metadata" />
+              </div>
+              <div className="audio-export-result-foot">
+                <span>
+                  {job.nodes} 条 · {clock(job.durationSec)} · {formatSize(job.size)}
+                </span>
+                <a
+                  className="audio-export-download"
+                  href={job.url!}
+                  download={job.filename || undefined}
+                >
+                  <Download size={13} />
+                  下载音频
+                </a>
+              </div>
+            </div>
+          )}
+
+          {recent.length > 0 && (
+            <div className="audio-export-history">
+              <div className="audio-export-history-title">最近合成</div>
+              {recent.map((item) => (
+                <Button
+                  key={item.id}
+                  type="button"
+                  className={`audio-export-history-row ${job?.id === item.id ? 'on' : ''}`}
+                  onClick={() => viewAudioExport(item)}
+                >
+                  <span className="audio-export-history-time">
+                    {formatDateTime(item.createdAt)}
+                  </span>
+                  <span className="audio-export-history-meta">
+                    {String(item.options.format || 'mp3').toUpperCase()} · {item.nodes} 条 ·{' '}
+                    {clock(item.durationSec)} · {formatSize(item.size)}
+                    {pauseNote(item)}
+                  </span>
+                  <span className={`audio-export-history-status ${item.status}`}>
+                    {statusLabel(item)}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          )}
+        </aside>
+
+        <section className="audio-export-main">
+          <header className="audio-export-main-head">
+            <span className="audio-export-main-title">导出设置</span>
             <Button
-              key={item.id}
               type="button"
-              className={`export-history-row ${job?.id === item.id ? 'on' : ''}`}
-              onClick={() => viewAudioExport(item)}
+              className="audio-export-reset"
+              disabled={locked}
+              onClick={resetDefaults}
             >
-              <span className="export-history-time">{formatDateTime(item.createdAt)}</span>
-              <span className="export-history-meta">
-                {String(item.options.format || 'mp3').toUpperCase()} · {item.nodes} 条 ·{' '}
-                {clock(item.durationSec)} · {formatSize(item.size)}
-                {pauseNote(item)}
-              </span>
-              <span className={`export-history-status ${item.status}`}>{statusLabel(item)}</span>
+              <RotateCcw size={12} />
+              恢复默认
             </Button>
-          ))}
-        </div>
-      )}
+          </header>
+
+          <div className="audio-export-group">
+            <div className="audio-export-group-title">输出</div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">文件名</span>
+              <div className="audio-export-filename">
+                <input
+                  value={filename}
+                  maxLength={FILENAME_MAX}
+                  placeholder="留空自动命名"
+                  disabled={locked}
+                  onChange={(event) => setFilename(event.target.value)}
+                />
+                <span className="audio-export-ext">.{format}</span>
+              </div>
+            </div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">格式</span>
+              <Segmented
+                label="格式"
+                options={FORMAT_OPTIONS}
+                value={format}
+                disabled={locked}
+                compact
+                onChange={(value) => setFormat(value)}
+              />
+            </div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">{format === 'wav' ? '位深' : '码率'}</span>
+              <Segmented
+                label={format === 'wav' ? '位深' : '码率'}
+                options={format === 'wav' ? BITS_OPTIONS : BITRATE_OPTIONS}
+                value={format === 'wav' ? bits : bitrate}
+                disabled={locked}
+                compact
+                onChange={(value) => {
+                  if (format === 'wav') setBits(value);
+                  else setBitrate(value);
+                }}
+              />
+            </div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">声道</span>
+              <Segmented
+                label="声道"
+                options={CHANNEL_OPTIONS}
+                value={channels}
+                disabled={locked}
+                compact
+                onChange={(value) => setChannels(value)}
+              />
+            </div>
+          </div>
+
+          <div className="audio-export-group">
+            <div className="audio-export-group-title">混音</div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">节点间隔</span>
+              <div className="audio-export-slider">
+                <Slider
+                  label="节点间隔"
+                  value={gapSec}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  disabled={locked}
+                  formatValue={(value) => (value === 0 ? '无缝' : `${value.toFixed(1)} 秒`)}
+                  onChange={setGapSec}
+                />
+                <span className="audio-export-slider-value">
+                  {gapSec === 0 ? '无缝' : `${gapSec.toFixed(1)}s`}
+                </span>
+              </div>
+            </div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">音量</span>
+              <div className="audio-export-slider">
+                <Slider
+                  label="音量"
+                  value={gainDb}
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  keyStep={1}
+                  disabled={locked}
+                  formatValue={(value) =>
+                    value === 0 ? '原声' : `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`
+                  }
+                  onChange={setGainDb}
+                />
+                <span className="audio-export-slider-value">
+                  {gainDb === 0 ? '0 dB' : `${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="audio-export-group">
+            <div className="audio-export-group-title">处理</div>
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">停顿整理</span>
+              <Segmented
+                label="停顿整理"
+                options={PAUSE_OPTIONS}
+                value={pauseMode}
+                disabled={locked}
+                compact
+                onChange={choosePause}
+              />
+            </div>
+
+            {pauseMode === 'custom' && (
+              <>
+                <div className="audio-export-row">
+                  <span className="audio-export-label">长停顿</span>
+                  <div className="audio-export-slider">
+                    <Slider
+                      label="长停顿判定"
+                      value={pauseThresholdSec}
+                      min={0.3}
+                      max={2}
+                      step={0.1}
+                      disabled={locked}
+                      formatValue={(value) => `超过 ${value.toFixed(1)} 秒`}
+                      onChange={changePauseThreshold}
+                    />
+                    <span className="audio-export-slider-value">
+                      ≥{pauseThresholdSec.toFixed(1)}s
+                    </span>
+                  </div>
+                </div>
+                <div className="audio-export-row">
+                  <span className="audio-export-label">压缩到</span>
+                  <div className="audio-export-slider">
+                    <Slider
+                      label="停顿压缩到"
+                      value={pauseTargetSec}
+                      min={0.1}
+                      max={1}
+                      step={0.1}
+                      disabled={locked}
+                      formatValue={(value) => `${value.toFixed(1)} 秒`}
+                      onChange={changePauseTarget}
+                    />
+                    <span className="audio-export-slider-value">{pauseTargetSec.toFixed(1)}s</span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="audio-export-row">
+              <span className="audio-export-label">音质处理</span>
+              <Segmented
+                label="音质处理"
+                options={ENHANCE_OPTIONS}
+                value={enhance}
+                disabled={locked}
+                compact
+                onChange={(value) => setEnhance(value)}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
     </Modal>
   );
 }

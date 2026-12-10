@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWorkbench } from '../../store';
 import type { AudioData } from '../../types';
 import {
@@ -6,13 +6,13 @@ import {
   Download,
   Pause,
   Play,
-  Trash2,
+  RefreshCw,
   Volume2,
   VolumeX,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import { Button } from '../common/Button';
-import { Select, type SelectBadgeTone, type SelectOption } from '../common/Select';
 import { Slider } from '../common/Slider';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
 import { Textarea } from '../ui/textarea';
@@ -31,8 +31,6 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const patchAudioNode = useWorkbench((s) => s.patchAudioNode);
   const generateAudio = useWorkbench((s) => s.generateAudio);
   const selectAudioCandidate = useWorkbench((s) => s.selectAudioCandidate);
-  const clearAudioRun = useWorkbench((s) => s.clearAudioRun);
-  const deleteAudioNode = useWorkbench((s) => s.deleteAudioNode);
 
   const currentId = useWorkbench((s) => s.audioCurrentId);
   const globalPlaying = useWorkbench((s) => s.audioPlaying);
@@ -45,12 +43,11 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const setAudioMuted = useWorkbench((s) => s.setAudioMuted);
 
   const [text, setText] = useState(data.text);
-  const [speaker, setSpeaker] = useState(data.speaker || '');
-  const [contextText, setContextText] = useState(data.contextText || '');
-  const [overrideOpen, setOverrideOpen] = useState(Boolean(data.speaker || data.contextText));
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [candidatesOpen, setCandidatesOpen] = useState(run.candidates.length > 1);
+  // 失焦自动保存和点「生成音频」可能同时触发，用 ref 复用同一次保存，避免重复提交或互相打断
+  const pendingSave = useRef<Promise<boolean> | null>(null);
 
   const isCurrent = currentId === node.id;
   const playing = isCurrent && globalPlaying;
@@ -62,59 +59,26 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
     null;
   const stale = Boolean(candidate) && run.textHash !== data.textHash;
   const duration = candidate?.durationSec || 0;
-  const dirty =
-    text.trim() !== data.text ||
-    speaker.trim() !== (data.speaker || '') ||
-    contextText.trim() !== (data.contextText || '');
+  const dirty = text.trim() !== data.text;
+  // 文本多时多展几行：按每行约 22 字估算，最多 14 行后改为内部滚动
+  const textRows = Math.min(14, Math.max(5, Math.ceil(text.length / 22)));
 
   const audioProvider = config?.audio.provider || 'indextts';
   const volcConfig = config?.audio.volc;
-  const effectiveSpeaker = (speaker.trim() || volcConfig?.speaker || '').trim();
+  // 节点不再提供音色/语音指令覆盖，直接按全局配置判断能不能生成
+  const effectiveSpeaker = (data.speaker?.trim() || volcConfig?.speaker || '').trim();
   const voiceMissing = audioProvider === 'indextts' && config?.audio.hasVoice === false;
   const volcKeyMissing = audioProvider === 'volcengine' && volcConfig?.hasKey === false;
   const volcSpeakerMissing =
     audioProvider === 'volcengine' && !volcKeyMissing && !effectiveSpeaker;
   const notReady = voiceMissing || volcKeyMissing || volcSpeakerMissing;
-  const showVolcOverrides =
-    audioProvider === 'volcengine' || Boolean(data.speaker || data.contextText);
-  const savedVolcVoices = (volcConfig?.voices || []).filter(
-    (item) => item.resourceId === (volcConfig?.resourceId || 'seed-tts-2.0'),
-  );
-  const speakerMatchesSaved = savedVolcVoices.some((item) => item.id === speaker.trim());
-  const globalSpeakerVoice = savedVolcVoices.find((item) => item.id === volcConfig?.speaker);
-  const globalSpeakerLabel =
-    globalSpeakerVoice?.label || volcConfig?.speaker || '未设置';
-  const inspectorVoiceOptions: SelectOption<string>[] = [
-    { value: '', label: `跟随全局（${globalSpeakerLabel}）` },
-    ...savedVolcVoices.map((voice) => {
-      const badgeTone: SelectBadgeTone =
-        voice.ready === true
-          ? 'ready'
-          : voice.status === 1
-            ? 'pending'
-            : voice.status === 0 || voice.status === 3
-              ? 'bad'
-              : 'neutral';
-      return {
-        value: voice.id,
-        label: voice.label || voice.id,
-        sub: voice.label && voice.label !== voice.id ? voice.id : undefined,
-        badge: voice.statusLabel || undefined,
-        badgeTone: voice.statusLabel ? badgeTone : undefined,
-      };
-    }),
-  ];
-  const hasNodeOverride = Boolean(speaker.trim() || contextText.trim());
   const working = busy || submitting;
 
   const bars = useWaveform(candidate, projectId, node.id, BAR_COUNT, data.textHash || data.text);
 
   useEffect(() => {
     setText(data.text);
-    setSpeaker(data.speaker || '');
-    setContextText(data.contextText || '');
-    setOverrideOpen(Boolean(data.speaker || data.contextText));
-  }, [node.id, data.text, data.speaker, data.contextText]);
+  }, [node.id, data.text]);
 
   const hasManyCandidates = run.candidates.length > 1;
   useEffect(() => {
@@ -157,22 +121,24 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   };
 
   const save = async () => {
-    if (!dirty || !text.trim() || saving) return false;
-    setSaving(true);
-    try {
-      const ok = await patchAudioNode(node.id, {
-        text: text.trim(),
-        speaker: speaker.trim(),
-        contextText: contextText.trim(),
-      });
-      if (!ok) {
-        setText(data.text);
-        setSpeaker(data.speaker || '');
-        setContextText(data.contextText || '');
+    if (pendingSave.current) return pendingSave.current;
+    if (!dirty || !text.trim()) return false;
+    const task = (async () => {
+      setSaving(true);
+      try {
+        // 只提交文本：音色与语音指令不再有节点级覆盖，交给全局配置
+        const ok = await patchAudioNode(node.id, { text: text.trim() });
+        if (!ok) setText(data.text);
+        return ok;
+      } finally {
+        setSaving(false);
       }
-      return ok;
+    })();
+    pendingSave.current = task;
+    try {
+      return await task;
     } finally {
-      setSaving(false);
+      pendingSave.current = null;
     }
   };
 
@@ -188,13 +154,6 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const remove = () => {
-    if (!window.confirm(`删除音频节点 ${pad(data.no)}？生成的音频也会一并删除。`)) {
-      return;
-    }
-    void deleteAudioNode(node.id);
   };
 
   return (
@@ -292,19 +251,24 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
               )}
             </div>
           </div>
-
         </section>
 
         <div className="deck">
           <Button
             type="button"
-            variant="primary"
             block
+            className="audio-generate-btn"
             disabled={working || notReady || !text.trim()}
             aria-busy={working}
             onClick={() => void generate()}
           >
-            {working && <span className="spinner tiny" />}
+            {working ? (
+              <span className="spinner tiny" />
+            ) : candidate ? (
+              <RefreshCw size={13} />
+            ) : (
+              <WandSparkles size={13} />
+            )}
             {busy
               ? run.status === 'queued'
                 ? '排队中…'
@@ -331,7 +295,7 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
             </div>
           ) : volcSpeakerMissing ? (
             <div className="deck-hint">
-              未配置音色 ID，请在下方填写或
+              未配置音色 ID，
               <Button type="button" className="link-mini" onClick={() => setSettingsOpen(true)}>
                 去系统设置
               </Button>
@@ -341,121 +305,37 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
           )}
         </div>
 
-        <section className="panel">
-          <div className="panel-head">
+        <section className="audio-block">
+          <div className="audio-block-head">
             <span className="eyebrow">配音文本</span>
+            {saving && <span className="audio-save-hint">保存中…</span>}
             <span className="audio-char-count">{text.length} 字</span>
           </div>
           <Textarea
             className="audio-text-area"
-            rows={6}
+            rows={textRows}
             spellCheck={false}
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onBlur={() => void save()}
           />
-          <div className="panel-foot">
-            <Button
-              type="button"
-              disabled={!dirty || !text.trim() || saving}
-              onClick={() => void save()}
-            >
-              {saving ? '保存中…' : '保存修改'}
-            </Button>
-          </div>
         </section>
-
-        {showVolcOverrides && (
-          <Collapsible
-            className="panel collapsible"
-            open={overrideOpen}
-            onOpenChange={setOverrideOpen}
-          >
-            <CollapsibleTrigger className="collapsible-trigger">
-              <span className="eyebrow">豆包语音参数</span>
-              <span className="audio-char-count">{hasNodeOverride ? '已覆盖' : '跟随全局'}</span>
-              <span className="chev">
-                <ChevronRight size={14} />
-              </span>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="collapsible-content">
-              <div className="collapsible-body audio-override-body">
-                <div className="audio-override-field">
-                  <span>音色（仅音色库）</span>
-                  {savedVolcVoices.length > 0 ? (
-                    <Select
-                      label="节点音色"
-                      size="sm"
-                      value={speakerMatchesSaved ? speaker.trim() : ''}
-                      options={inspectorVoiceOptions}
-                      onChange={setSpeaker}
-                    />
-                  ) : (
-                    <Button
-                      type="button"
-                      block
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      音色库为空，前往系统设置添加
-                    </Button>
-                  )}
-                </div>
-                {volcConfig?.resourceId !== 'seed-icl-2.0' && (
-                  <label className="audio-override-field">
-                    <span>语音指令（选填，不计费）</span>
-                    <Textarea
-                      className="audio-override-textarea"
-                      rows={2}
-                      spellCheck={false}
-                      value={contextText}
-                      placeholder={
-                        volcConfig?.contextText
-                          ? `默认：${volcConfig.contextText}`
-                          : '例如：用特别痛心的语气慢一点说'
-                      }
-                      onChange={(event) => setContextText(event.target.value)}
-                    />
-                  </label>
-                )}
-                <div className="audio-override-foot">
-                  {hasNodeOverride && (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        setSpeaker('');
-                        setContextText('');
-                      }}
-                    >
-                      恢复默认
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    disabled={!dirty || !text.trim() || saving}
-                    onClick={() => void save()}
-                  >
-                    {saving ? '保存中…' : '保存'}
-                  </Button>
-                </div>
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
-        )}
 
         {run.candidates.length > 0 && (
           <Collapsible
-            className="panel collapsible"
+            className="audio-block"
             open={candidatesOpen}
             onOpenChange={setCandidatesOpen}
           >
-            <CollapsibleTrigger className="collapsible-trigger">
+            <CollapsibleTrigger className="audio-block-head audio-block-trigger">
               <span className="eyebrow">候选音频</span>
               <span className="audio-char-count">{run.candidates.length} 条</span>
               <span className="chev">
                 <ChevronRight size={14} />
               </span>
             </CollapsibleTrigger>
-            <CollapsibleContent className="collapsible-content">
-              <div className="collapsible-body audio-candidates">
+            <CollapsibleContent className="audio-block-content">
+              <div className="audio-block-body audio-candidates">
                 {run.candidates.map((item) => {
                   const selected = item.id === run.selectedId;
                   const rowPlaying = selected && playing;
@@ -502,23 +382,6 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
           </Collapsible>
         )}
       </div>
-
-      <footer className="inspector-foot">
-        {run.candidates.length > 0 && (
-          <Button
-            type="button"
-            className="audio-clear-btn"
-            onClick={() => void clearAudioRun(node.id)}
-            disabled={busy}
-          >
-            清空音频
-          </Button>
-        )}
-        <Button type="button" className="audio-delete-btn" onClick={remove}>
-          <Trash2 size={13} />
-          删除节点
-        </Button>
-      </footer>
     </aside>
   );
 }

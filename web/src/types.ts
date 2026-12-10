@@ -225,6 +225,8 @@ export interface AudioExportOptions {
   pauseMode?: AudioPauseMode;
   pauseThresholdSec?: number;
   pauseTargetSec?: number;
+  /** 自定义输出文件名（不含扩展名），留空则服务端自动命名 */
+  filename?: string;
 }
 
 export interface AudioExportJob {

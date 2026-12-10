@@ -12,13 +12,20 @@ vi.mock('../src/api', () => ({
   apiUpload: vi.fn(async () => ({})),
 }));
 
-type CanvasStore = CanvasSlice & { projectId: string | null };
+type CanvasStore = CanvasSlice & {
+  projectId: string | null;
+  notify: (message: string, tone?: 'default' | 'success' | 'error') => void;
+};
 
 function makeStore() {
   const store = createStore<CanvasStore>()(
     createCanvasSlice as unknown as StateCreator<CanvasStore, [], [], CanvasStore>,
   );
-  store.setState({ projectId: 'p1', nodes: [shotNode('n1', 1), shotNode('n2', 2, 100, 0)] });
+  store.setState({
+    projectId: 'p1',
+    notify: vi.fn(),
+    nodes: [shotNode('n1', 1), shotNode('n2', 2, 100, 0)],
+  });
   return store;
 }
 
@@ -136,5 +143,37 @@ describe('persistPositions', () => {
       method: 'PATCH',
       body: JSON.stringify({ moves: [{ id: 'n1', position: { x: 0, y: 0 } }] }),
     });
+  });
+});
+
+describe('deleteNodes', () => {
+  it('删除节点并清掉相关连线与选中项', async () => {
+    const store = makeStore();
+    store.setState({
+      selectedId: 'n1',
+      edges: [{ id: 'e1', source: 'n1', target: 'n2', data: { kind: 'shot' } }],
+    });
+    vi.mocked(api).mockResolvedValueOnce({ removed: ['n1'], nodes: [] });
+
+    const ok = await store.getState().deleteNodes(['n1']);
+
+    expect(ok).toBe(true);
+    expect(api).toHaveBeenCalledWith('/api/projects/p1/nodes/delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ['n1'] }),
+    });
+    expect(store.getState().nodes.map((node) => node.id)).toEqual(['n2']);
+    expect(store.getState().edges).toEqual([]);
+    expect(store.getState().selectedId).toBeNull();
+  });
+
+  it('接口失败时保留节点并返回 false', async () => {
+    const store = makeStore();
+    vi.mocked(api).mockRejectedValueOnce(new Error('节点不存在'));
+
+    const ok = await store.getState().deleteNodes(['n1']);
+
+    expect(ok).toBe(false);
+    expect(store.getState().nodes.map((node) => node.id)).toEqual(['n1', 'n2']);
   });
 });

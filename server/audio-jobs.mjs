@@ -185,6 +185,8 @@ export function createAudioJobs({
         await abortableDelay(retryDelayMs, job.controller.signal);
       }
     }
+    // 取消或节点已删除时不再落盘，否则删除节点后任务又会把素材目录写回来
+    if (job.cancelled || job.controller.signal.aborted) throw new Error('已取消');
     if (!result?.data?.length) throw new Error('语音接口没有返回音频数据');
     if (queue.isClosed()) throw new Error('项目已删除');
 

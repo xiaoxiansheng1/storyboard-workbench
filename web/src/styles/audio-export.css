@@ -451,4 +451,502 @@
   width: 100%;
   height: 32px;
   margin-top: 7px;
+}
+
+/* =========================================================
+   合成音频弹框：左栏内容 / 右栏参数 / 底部导出条
+   ========================================================= */
+
+.audio-export-modal[role='dialog'] {
+  width: min(840px, calc(100vw - 48px));
+  height: min(620px, calc(100vh - 56px));
+}
+
+.audio-export-modal [data-modal-body] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.audio-export-modal [data-modal-actions] {
+  padding: 0;
+}
+
+.audio-export-layout {
+  display: grid;
+  grid-template-columns: 292px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.audio-export-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  border-right: 1px solid var(--line);
+  background: var(--surface-2);
+  overflow-y: auto;
+}
+
+.audio-export-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.audio-export-main-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.audio-export-main-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.audio-export-reset {
+  height: 24px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.audio-export-group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.audio-export-group-title {
+  padding: 8px 12px 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+
+.audio-export-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 38px;
+  padding: 0 12px;
+}
+
+.audio-export-row + .audio-export-row {
+  border-top: 1px solid var(--line);
+}
+
+.audio-export-label {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.audio-export-filename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  max-width: 300px;
+}
+
+.audio-export-filename input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--field-bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  outline: none;
+}
+
+.audio-export-filename input:focus {
+  border-color: color-mix(in srgb, var(--audio) 48%, var(--line-2));
+}
+
+.audio-export-filename input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.audio-export-ext {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.audio-export-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 300px;
+  min-width: 0;
+}
+
+.audio-export-slider-value {
+  width: 58px;
+  flex: none;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* 左栏：摘要 / 警告 / 结果 / 历史 */
+
+.audio-export-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+}
+
+.audio-export-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.audio-export-stat span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.audio-export-stat b {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-export-warn {
+  padding: 2px 0 2px 9px;
+  border-left: 2px solid color-mix(in srgb, var(--warn) 55%, transparent);
+}
+
+.audio-export-warn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.audio-export-warn-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--warn);
+}
+
+.audio-export-warn-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.audio-export-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.audio-export-check input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.audio-export-error {
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--danger);
+}
+
+.audio-export-result {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.audio-export-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.audio-export-result-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.audio-export-result-badge {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-export-result .audio-result-player {
+  margin: 9px 11px 0;
+}
+
+.audio-export-result .audio-result-player audio {
+  height: 30px;
+}
+
+.audio-export-result-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.audio-export-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.audio-export-download:hover {
+  background: var(--btn-hover);
+  border-color: var(--line-3);
+  color: var(--text);
+}
+
+.audio-export-history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.audio-export-history-title {
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.audio-export-history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.audio-export-history-row:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface-3);
+}
+
+.audio-export-history-row.on,
+.audio-export-history-row.on:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text-2);
+}
+
+.audio-export-history-time {
+  flex: none;
+  font-family: var(--font-mono);
+  color: var(--dim);
+}
+
+.audio-export-history-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-export-history-status {
+  flex: none;
+  color: var(--muted);
+}
+
+.audio-export-history-status.done {
+  color: var(--ok);
+}
+
+.audio-export-history-status.error {
+  color: var(--danger);
+}
+
+.audio-export-history-status.canceled {
+  color: var(--dim);
+}
+
+/* 底部导出条：空闲时显示规格摘要，合成中变成进度条 */
+
+.audio-export-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 14px;
+}
+
+.audio-export-foot button {
+  height: 30px;
+  font-size: 12.5px;
+}
+
+.audio-export-spec {
+  flex: 1;
+  min-width: 0;
+}
+
+.audio-export-spec-main {
+  display: block;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-export-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.audio-export-foot-progress {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.audio-export-foot-text {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.audio-export-foot-text b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.audio-export-foot-text span {
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-export-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-4);
+  overflow: hidden;
+}
+
+.audio-export-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright), var(--accent));
+  background-size: 200% 100%;
+  animation: export-flow 2.2s linear infinite;
+  transition: width 0.3s ease;
+}
+
+.audio-export-percent {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-export-percent i {
+  margin-left: 1px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* 窄屏：改成上下堆叠，两栏各自展开 */
+@media (max-width: 860px) {
+  .audio-export-modal[role='dialog'] {
+    height: min(720px, calc(100vh - 56px));
+  }
+
+  .audio-export-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .audio-export-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
 }

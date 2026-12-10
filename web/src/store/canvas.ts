@@ -1,9 +1,18 @@
 import type { Edge, Node, NodeChange, EdgeChange, XYPosition } from '@xyflow/react';
 import { applyEdgeChanges, applyNodeChanges } from '@xyflow/react';
 import { api } from '../api';
+import { errorMessage } from '../utils/error';
 import type { WorkbenchNodeData } from '../types';
-import { HISTORY_LIMIT, projectBase, withPositions, type PositionChange } from './model';
+import {
+  HISTORY_LIMIT,
+  projectBase,
+  withAudioNos,
+  withPositions,
+  type PositionChange,
+} from './model';
 import type { SliceCreator } from './base';
+
+type RenumberShape = { id: string; position?: { x: number; y: number }; data: { no: number } };
 
 export interface CanvasSlice {
   nodes: Node<WorkbenchNodeData>[];
@@ -22,6 +31,8 @@ export interface CanvasSlice {
   redoPositions: () => void;
   selectNode: (id: string | null) => void;
   clearSelection: () => void;
+  /** 批量删除镜头与音频节点，成功返回 true */
+  deleteNodes: (ids: string[]) => Promise<boolean>;
 }
 
 export const createCanvasSlice: SliceCreator<CanvasSlice> = (set, get) => ({
@@ -114,4 +125,31 @@ export const createCanvasSlice: SliceCreator<CanvasSlice> = (set, get) => ({
       selectedId: null,
       nodes: get().nodes.map((node) => (node.selected ? { ...node, selected: false } : node)),
     }),
+
+  deleteNodes: async (ids) => {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return true;
+    try {
+      const res = await api<{ removed?: string[]; nodes?: RenumberShape[] }>(
+        `${projectBase(get())}/nodes/delete`,
+        { method: 'POST', body: JSON.stringify({ ids: unique }) },
+      );
+      // 服务端删完会重排音频序号并清掉相关连线，这里只同步结果
+      const removed = new Set(res.removed?.length ? res.removed : unique);
+      const selectedId = get().selectedId;
+      set({
+        nodes: withAudioNos(
+          get().nodes.filter((node) => !removed.has(node.id)),
+          res.nodes || [],
+        ),
+        edges: get().edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)),
+        selectedId: selectedId && removed.has(selectedId) ? null : selectedId,
+      });
+      get().notify(`已删除 ${removed.size} 个节点`, 'success');
+      return true;
+    } catch (error) {
+      get().notify(`删除失败：${errorMessage(error)}`, 'error');
+      return false;
+    }
+  },
 });
