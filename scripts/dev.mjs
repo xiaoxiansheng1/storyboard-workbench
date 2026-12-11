@@ -80,6 +80,17 @@ startServer();
 const vite = await createServer({ configFile: 'web/vite.config.ts' });
 await vite.listen();
 
+// 那一段「ready in / Local」横幅是 vite CLI 打的，这里用 API 启动所以什么都没有。
+// 端口被占用时 vite 会自动顺延，只能从 listen 之后的 resolvedUrls 拿真实地址。
+const { local = [], network = [] } = vite.resolvedUrls || {};
+const webUrl = local[0] || network[0];
+if (webUrl) {
+  const lan = network[0] && network[0] !== webUrl ? `  ·  局域网 ${network[0]}` : '';
+  console.log(`[dev] 前端 ${webUrl}${lan}`);
+} else {
+  console.error('[dev] 前端已启动，但没拿到监听地址');
+}
+
 const shutdown = async () => {
   shuttingDown = true;
   await vite.close().catch(() => {});
