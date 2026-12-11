@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
+import { useShallow } from 'zustand/react/shallow';
 import { AudioLines, Pause, Play } from 'lucide-react';
 import { useWorkbench } from '../../store';
 import type { AudioData } from '../../types';
@@ -11,17 +12,25 @@ const BAR_COUNT = 36;
 
 function AudioNodeView({ id, data, selected }: NodeProps<Node<AudioData>>) {
   const projectId = useWorkbench((s) => s.projectId);
-  const edges = useWorkbench((s) => s.edges);
   const currentId = useWorkbench((s) => s.audioCurrentId);
   const globalPlaying = useWorkbench((s) => s.audioPlaying);
   const playAudioNode = useWorkbench((s) => s.playAudioNode);
   const toggleAudioPlay = useWorkbench((s) => s.toggleAudioPlay);
-  const hasIncoming = edges.some(
-    (edge) => edge.target === id && (edge.data as { kind?: string } | undefined)?.kind === 'audio',
+  // 只订阅本节点的连线状态：订阅整个 edges 数组会让任意一次连线都重渲染所有音频节点
+  const linked = useWorkbench(
+    useShallow((s) => {
+      let incoming = false;
+      let outgoing = false;
+      for (const edge of s.edges) {
+        if ((edge.data as { kind?: string } | undefined)?.kind !== 'audio') continue;
+        if (edge.target === id) incoming = true;
+        if (edge.source === id) outgoing = true;
+      }
+      return { incoming, outgoing };
+    }),
   );
-  const hasOutgoing = edges.some(
-    (edge) => edge.source === id && (edge.data as { kind?: string } | undefined)?.kind === 'audio',
-  );
+  const hasIncoming = linked.incoming;
+  const hasOutgoing = linked.outgoing;
   const run = data.run;
   const busy = run.status === 'queued' || run.status === 'running';
   const candidate =

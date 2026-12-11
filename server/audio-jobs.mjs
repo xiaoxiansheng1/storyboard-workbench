@@ -3,38 +3,12 @@ import { audioPeaks, probeAudio } from './video.mjs';
 import { createNodeJobQueue } from './job-queue.mjs';
 import { emptyAudioRun } from './audio.mjs';
 import { roundTo } from './utils/num.mjs';
-import { isRetryable } from './utils/retry.mjs';
+import { abortableDelay, shouldRetry } from './utils/retry.mjs';
 
 const FATAL_AUDIO =
   /未配置|未找到|HTTP\s*(400|401|402|403|404)|\[4\d{7}\]|unauthorized|invalid.{0,20}key|文本为空|已删除|不存在/i;
-const TRANSIENT_VOLC = /\[5\d{7}\]|限流|rate\s*limit|too\s*many|busy|temporarily/i;
-
-function shouldRetryAudio(error) {
-  if (!error) return false;
-  if (error.name === 'TimeoutError') return true;
-  const text = String(error?.message || error);
-  if (FATAL_AUDIO.test(text)) return false;
-  return isRetryable(error) || TRANSIENT_VOLC.test(text);
-}
-
-function abortableDelay(ms, signal) {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error('已取消'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error('已取消'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
+// 豆包语音用 8 位数字错误码，5 开头是服务端临时故障
+const TRANSIENT_VOLC = /\[5\d{7}\]/;
 
 export function createAudioJobs({
   store,
@@ -74,9 +48,9 @@ export function createAudioJobs({
     return `${node.data.textHash}|indextts|${voice.updatedAt || ''}|${config.audio.baseUrl}`;
   }
 
-  function ensureReady(provider, voice, node = null) {
+  function ensureReady(provider, voice) {
     if (typeof provider?.validateReady === 'function') {
-      provider.validateReady({ voice, node });
+      provider.validateReady({ voice });
       return;
     }
     if (!voice?.exists) {
@@ -126,7 +100,7 @@ export function createAudioJobs({
         skipped += 1;
         continue;
       }
-      ensureReady(provider, voice, node);
+      ensureReady(provider, voice);
       eligible.push(node);
     }
 
@@ -148,7 +122,7 @@ export function createAudioJobs({
     const data = node.data;
     const run = data.run;
     const voice = getVoice();
-    ensureReady(job.provider, voice, node);
+    ensureReady(job.provider, voice);
 
     const text = String(data.text || '').trim();
     if (!text) throw new Error('文本为空，无法生成');
@@ -178,7 +152,7 @@ export function createAudioJobs({
           attempt > 0 ||
           job.cancelled ||
           job.controller.signal.aborted ||
-          !shouldRetryAudio(error)
+          !shouldRetry(error, { fatal: FATAL_AUDIO, transient: TRANSIENT_VOLC })
         ) {
           throw error;
         }

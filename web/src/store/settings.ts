@@ -78,9 +78,7 @@ export const createSettingsSlice: SliceCreator<SettingsSlice> = (set, get) => ({
 
   loadSettings: async () => {
     try {
-      const projectId = get().projectId;
-      const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-      const value = await api<SystemSettings>(`/api/settings${suffix}`);
+      const value = await api<SystemSettings>('/api/settings');
       set({ settings: value });
     } catch (error) {
       get().notify(`读取设置失败：${errorMessage(error)}`, 'error');
@@ -90,15 +88,10 @@ export const createSettingsSlice: SliceCreator<SettingsSlice> = (set, get) => ({
   saveSettings: async (patch) => {
     try {
       set({ busy: 'settings' });
-      const projectId = get().projectId;
-      const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-      const res = await api<{ settings: SystemSettings; config: WorkbenchConfig }>(
-        `/api/settings${suffix}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(patch),
-        },
-      );
+      const res = await api<{ settings: SystemSettings; config: WorkbenchConfig }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
       const project = get().project;
       set({
         settings: res.settings,

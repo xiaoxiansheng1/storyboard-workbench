@@ -5,6 +5,13 @@
   overflow: hidden;
 }
 
+.settings-confirm-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+
 .settings-layout {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);

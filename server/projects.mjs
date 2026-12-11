@@ -13,6 +13,8 @@ export const ID_PATTERN = /^p-[a-z0-9]{1,32}-[a-f0-9]{6}$/;
 const NAME_MAX = 80;
 const DEFAULT_NAME = '未命名项目';
 const MIGRATION_MARKER = '.projects-migrated';
+// 回收站统计要递归遍历整个目录，同步阻塞事件循环；列表页每次打开与窗口聚焦都会重拉，缓存几秒即可
+const TRASH_CACHE_MS = 5000;
 
 function normalizeName(value) {
   const name = String(value ?? '')
@@ -122,6 +124,8 @@ function summarize(id, dir, project) {
 }
 
 export class ProjectManager {
+  #trashCache = null;
+
   constructor({ dataDir, config, getProvider, getAudioProvider, getVoice, broadcast, usage }) {
     this.dataDir = dataDir;
     this.projectsDir = path.join(dataDir, 'projects');
@@ -341,10 +345,21 @@ export class ProjectManager {
     fs.mkdirSync(this.trashDir, { recursive: true });
     const target = path.join(this.trashDir, `${id}-${Date.now().toString(36)}`);
     fs.renameSync(dir, target);
+    this.#trashCache = null;
     return target;
   }
 
   trashSummary() {
+    const cached = this.#trashCache;
+    if (cached && Date.now() - cached.at < TRASH_CACHE_MS) {
+      return { count: cached.count, bytes: cached.bytes };
+    }
+    const summary = this.#scanTrash();
+    this.#trashCache = { ...summary, at: Date.now() };
+    return summary;
+  }
+
+  #scanTrash() {
     if (!fs.existsSync(this.trashDir)) return { count: 0, bytes: 0 };
     let entries;
     try {
@@ -371,6 +386,7 @@ export class ProjectManager {
   }
 
   emptyTrash() {
+    this.#trashCache = null;
     if (!fs.existsSync(this.trashDir)) return { removed: 0, freedBytes: 0 };
     const before = this.trashSummary();
     let removed = 0;
@@ -382,6 +398,7 @@ export class ProjectManager {
         // 个别文件被占用时跳过其余继续清理
       }
     }
+    this.#trashCache = null;
     const after = this.trashSummary();
     return {
       removed,

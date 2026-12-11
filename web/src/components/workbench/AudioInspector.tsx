@@ -66,7 +66,7 @@ export function AudioInspector({ node }: { node: { id: string; data: AudioData }
   const audioProvider = config?.audio.provider || 'indextts';
   const volcConfig = config?.audio.volc;
   // 节点不再提供音色/语音指令覆盖，直接按全局配置判断能不能生成
-  const effectiveSpeaker = (data.speaker?.trim() || volcConfig?.speaker || '').trim();
+  const effectiveSpeaker = (volcConfig?.speaker || '').trim();
   const voiceMissing = audioProvider === 'indextts' && config?.audio.hasVoice === false;
   const volcKeyMissing = audioProvider === 'volcengine' && volcConfig?.hasKey === false;
   const volcSpeakerMissing =

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess } from './utils/process.mjs';
 
 const HISTORY_LIMIT = 20;
 
@@ -78,55 +78,33 @@ export function createExportRunner({
     if (run.canceled) throw new Error('已取消');
   }
 
-  function runFfmpeg(run, args, onProgress) {
-    return new Promise((resolve, reject) => {
-      const child = spawn(
-        config.ffmpegPath,
-        onProgress ? ['-progress', 'pipe:1', '-nostats', ...args] : args,
-        { windowsHide: true },
+  async function runFfmpeg(run, args, onProgress) {
+    const result = await runProcess(
+      config.ffmpegPath,
+      onProgress ? ['-progress', 'pipe:1', '-nostats', ...args] : args,
+      {
+        onStdoutLine: onProgress
+          ? (line) => {
+              const match = /^out_time_us=(\d+)$/.exec(line);
+              if (match) onProgress(Number(match[1]) / 1_000_000);
+            }
+          : null,
+        onSpawn: (child) => run.children.add(child),
+        onExit: (child) => run.children.delete(child),
+      },
+    );
+    if (result.error) {
+      throw new Error(
+        result.error.code === 'ENOENT'
+          ? `未找到 ffmpeg（${config.ffmpegPath}），请安装后重试或设置 FFMPEG_PATH`
+          : result.error.message,
       );
-      run.children.add(child);
-      let stderr = '';
-      let stdout = '';
-      child.stderr.on('data', (chunk) => {
-        stderr = `${stderr}${chunk.toString()}`.slice(-2000);
-      });
-      if (onProgress) {
-        child.stdout.on('data', (chunk) => {
-          stdout += chunk.toString();
-          let index = stdout.indexOf('\n');
-          while (index >= 0) {
-            const line = stdout.slice(0, index).trim();
-            stdout = stdout.slice(index + 1);
-            const match = /^out_time_us=(\d+)$/.exec(line);
-            if (match) onProgress(Number(match[1]) / 1_000_000);
-            index = stdout.indexOf('\n');
-          }
-        });
-      }
-      child.on('error', (error) => {
-        run.children.delete(child);
-        reject(
-          new Error(
-            error.code === 'ENOENT'
-              ? `未找到 ffmpeg（${config.ffmpegPath}），请安装后重试或设置 FFMPEG_PATH`
-              : error.message,
-          ),
-        );
-      });
-      child.on('close', (code) => {
-        run.children.delete(child);
-        if (run.canceled) {
-          reject(new Error('已取消'));
-          return;
-        }
-        if (code === 0) resolve();
-        else
-          reject(
-            new Error(stderr.trim().split(/\r?\n/).slice(-4).join(' ') || `ffmpeg 退出码 ${code}`),
-          );
-      });
-    });
+    }
+    if (run.canceled) throw new Error('已取消');
+    if (result.ok) return;
+    throw new Error(
+      result.stderr.trim().split(/\r?\n/).slice(-4).join(' ') || `ffmpeg 退出码 ${result.code}`,
+    );
   }
 
   function killChildren(run) {
@@ -177,6 +155,7 @@ export function createExportRunner({
     ensureAlive,
     runFfmpeg,
     killChildren,
+    removeExportFile,
     isBusy: () => active !== null,
     begin: (run) => {
       active = run;

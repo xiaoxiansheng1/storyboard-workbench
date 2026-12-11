@@ -16,8 +16,6 @@ type RenumberShape = { id: string; position?: { x: number; y: number }; data: { 
 
 export interface AudioNodePatch {
   text?: string;
-  speaker?: string;
-  contextText?: string;
 }
 
 export interface AudioSlice {
@@ -27,9 +25,12 @@ export interface AudioSlice {
   patchAudioNode: (nodeId: string, patch: string | AudioNodePatch) => Promise<boolean>;
   connectAudio: (source: string, target: string) => Promise<void>;
   removeAudioLink: (edgeId: string) => Promise<void>;
-  deleteAudioNode: (nodeId: string) => Promise<void>;
   generateAudio: (nodeId: string, force?: boolean) => Promise<void>;
-  batchAudio: (nodeIds: string[], force?: boolean) => Promise<void>;
+  batchAudio: (
+    nodeIds: string[],
+    force?: boolean,
+    options?: { keepSelection?: boolean },
+  ) => Promise<void>;
   selectAudioCandidate: (nodeId: string, candidateId: string) => Promise<void>;
   clearAudioRun: (nodeId: string) => Promise<void>;
   applyAudioRun: (nodeId: string, run: AudioRun) => void;
@@ -150,24 +151,6 @@ export const createAudioSlice: SliceCreator<AudioSlice> = (set, get) => ({
     }
   },
 
-  deleteAudioNode: async (nodeId) => {
-    try {
-      const res = await api<{ nodes: RenumberShape[] }>(
-        `${projectBase(get())}/audio/nodes/${nodeId}`,
-        { method: 'DELETE' },
-      );
-      const remaining = get().nodes.filter((node) => node.id !== nodeId);
-      set({
-        nodes: withAudioNos(remaining, res.nodes || []),
-        edges: get().edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
-        selectedId: get().selectedId === nodeId ? null : get().selectedId,
-      });
-      get().notify('音频节点已删除', 'success');
-    } catch (error) {
-      get().notify(`删除失败：${errorMessage(error)}`, 'error');
-    }
-  },
-
   generateAudio: async (nodeId, force = false) => {
     try {
       const res = await api<{ queued: number; skipped: number }>(
@@ -182,15 +165,17 @@ export const createAudioSlice: SliceCreator<AudioSlice> = (set, get) => ({
     }
   },
 
-  batchAudio: async (nodeIds, force = false) => {
+  batchAudio: async (nodeIds, force = false, options = {}) => {
     if (!nodeIds.length) return;
+    const keepSelection = Boolean(options.keepSelection);
     try {
       const res = await api<{ queued: number; skipped: number; total: number }>(
         `${projectBase(get())}/audio/generate/batch`,
         { method: 'POST', body: JSON.stringify({ nodeIds, force }) },
       );
       if (res.queued) {
-        get().clearSelection();
+        // 任务中心重试时不希望把画布上的选择一起清掉
+        if (!keepSelection) get().clearSelection();
         get().notify(
           `已加入配音队列 ${res.queued} 个${res.skipped ? `，跳过 ${res.skipped} 个` : ''}`,
         );

@@ -153,6 +153,8 @@ export function SettingsDialog() {
   const [volcTestText, setVolcTestText] = useState(DEFAULT_VOLC_TEST_TEXT);
   const [volcTestResult, setVolcTestResult] = useState<AudioTestResult | null>(null);
   const [testingVolc, setTestingVolc] = useState(false);
+  // 破坏性操作走项目自己的确认弹框，不再用 window.confirm（会卡住渲染线程且样式不统一）
+  const [confirmKind, setConfirmKind] = useState<'voice' | 'usage' | null>(null);
 
   const voiceFileRef = useRef<HTMLInputElement>(null);
   const syncedRef = useRef(false);
@@ -267,15 +269,14 @@ export function SettingsDialog() {
     setUploadingVoice(true);
     try {
       await uploadVoice(file);
+    } catch {
+      // 上传失败由 store 提示，这里只兜住未处理的拒绝
     } finally {
       setUploadingVoice(false);
     }
   };
 
-  const dropVoice = async () => {
-    if (!window.confirm('移除当前参考音色？之后需要重新上传才能生成音频。')) return;
-    await removeVoice();
-  };
+  const dropVoice = () => setConfirmKind('voice');
 
   if (!open) return null;
 
@@ -291,9 +292,13 @@ export function SettingsDialog() {
   const used = liveUsage ?? settings?.usage ?? 0;
   const usagePct = dailyCap > 0 ? Math.min(100, Math.round((used / dailyCap) * 100)) : 0;
 
-  const handleResetUsage = async () => {
-    if (!window.confirm('重置今日全局用量？所有项目今天已生成的张数都会清零。')) return;
-    await resetUsage();
+  const handleResetUsage = () => setConfirmKind('usage');
+
+  const runConfirm = async () => {
+    const kind = confirmKind;
+    setConfirmKind(null);
+    if (kind === 'voice') await removeVoice();
+    else if (kind === 'usage') await resetUsage();
   };
 
   const close = () => {
@@ -535,7 +540,7 @@ export function SettingsDialog() {
                           type="button"
                           className="usage-reset"
                           title="重置今日全局用量"
-                          onClick={() => void handleResetUsage()}
+                          onClick={handleResetUsage}
                         >
                           <RotateCcw size={11} />
                           重置
@@ -1026,6 +1031,29 @@ export function SettingsDialog() {
           )}
         </div>
       </div>
+      {confirmKind && (
+        <Modal
+          title={confirmKind === 'voice' ? '移除参考音色' : '重置今日用量'}
+          size="sm"
+          onClose={() => setConfirmKind(null)}
+          footer={
+            <>
+              <Button type="button" onClick={() => setConfirmKind(null)}>
+                取消
+              </Button>
+              <Button type="button" variant="primary" onClick={() => void runConfirm()}>
+                {confirmKind === 'voice' ? '移除' : '重置'}
+              </Button>
+            </>
+          }
+        >
+          <p className="settings-confirm-text">
+            {confirmKind === 'voice'
+              ? '移除当前参考音色？之后需要重新上传才能生成音频。'
+              : '重置今日全局用量？所有项目今天已生成的张数都会清零。'}
+          </p>
+        </Modal>
+      )}
     </Modal>
   );
 }

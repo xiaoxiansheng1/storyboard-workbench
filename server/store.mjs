@@ -133,13 +133,6 @@ export class Store {
     this.save();
   }
 
-  saveNode(node) {
-    const idx = this.data.nodes.findIndex((n) => n.id === node.id);
-    if (idx >= 0) this.data.nodes[idx] = node;
-    this.#byId.set(node.id, node);
-    this.save();
-  }
-
   removeNode(id) {
     const idx = this.data.nodes.findIndex((node) => node.id === id);
     if (idx < 0) return null;

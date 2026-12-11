@@ -318,7 +318,8 @@ export function AudioChainPlayer() {
 
       <audio
         ref={audioRef}
-        src={current.url}
+        // 占位条目没有 url：给空串会让浏览器去请求当前页面，这里必须给 undefined
+        src={current.url || undefined}
         preload="auto"
         onPlay={() => {
           // 占位等待期间（url 为空）冻结播放意图，避免资源重载触发的 pause 抹掉 playing

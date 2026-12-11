@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { probeAudio } from './video.mjs';
 import { orderedAudioNodes } from './audio.mjs';
 import { roundTo, clampNumber } from './utils/num.mjs';
 import { fileTimestamp } from './utils/time.mjs';
 import { messageOf } from './utils/message.mjs';
+import { runProcess } from './utils/process.mjs';
 import { createExportRunner } from './export-runner.mjs';
 
 const SILENCE_NOISE = '-45dB';
@@ -171,6 +171,7 @@ export function createAudioExports({
     finish,
     ensureAlive,
     runFfmpeg,
+    removeExportFile,
     isBusy,
     begin,
     cancel,
@@ -234,38 +235,29 @@ export function createAudioExports({
     return { clips, missing };
   }
 
-  function analyzeSilence(run, clip) {
-    return new Promise((resolve) => {
-      const child = spawn(
-        config.ffmpegPath,
-        [
-          '-hide_banner',
-          '-nostats',
-          '-i',
-          clip.source,
-          '-af',
-          `silencedetect=noise=${SILENCE_NOISE}:d=${SILENCE_MIN}`,
-          '-f',
-          'null',
-          '-',
-        ],
-        { windowsHide: true },
-      );
-      run.children.add(child);
-      let stderr = '';
-      child.stderr.on('data', (chunk) => {
-        stderr += chunk.toString();
-        if (stderr.length > 400000) stderr = stderr.slice(-200000);
-      });
-      child.on('error', () => {
-        run.children.delete(child);
-        resolve([]);
-      });
-      child.on('close', () => {
-        run.children.delete(child);
-        resolve(run.canceled ? [] : parseSilences(stderr, clip.duration));
-      });
-    });
+  async function analyzeSilence(run, clip) {
+    const result = await runProcess(
+      config.ffmpegPath,
+      [
+        '-hide_banner',
+        '-nostats',
+        '-i',
+        clip.source,
+        '-af',
+        `silencedetect=noise=${SILENCE_NOISE}:d=${SILENCE_MIN}`,
+        '-f',
+        'null',
+        '-',
+      ],
+      {
+        // 静音区间全在 stderr 里，保留得比默认长很多
+        stderrLimit: 400000,
+        onSpawn: (child) => run.children.add(child),
+        onExit: (child) => run.children.delete(child),
+      },
+    );
+    if (result.error || run.canceled) return [];
+    return parseSilences(result.stderr, clip.duration);
   }
 
   async function process(run) {
@@ -275,6 +267,7 @@ export function createAudioExports({
     const layout = options.channels === 2 ? 'stereo' : 'mono';
     const tmp = path.join(exportDir, `.tmp-audio-${job.id}`);
     let outputDuration = 0;
+    let outputFilename = null;
 
     try {
       ensureAlive(run);
@@ -377,6 +370,7 @@ export function createAudioExports({
       const filename = options.filename
         ? uniqueFilename(exportDir, options.filename, ext)
         : `audio-${fileTimestamp(new Date(job.createdAt))}-${job.id.slice(-4)}.${ext}`;
+      outputFilename = filename;
       const output = path.join(exportDir, filename);
 
       args.push(
@@ -450,6 +444,8 @@ export function createAudioExports({
       if (!run.canceled) console.error(`[audio-export] ${job.id} 失败:`, job.error);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+      // 失败或取消时删掉半成品输出：历史里没有可下载项，留在 exports 目录只会一直占盘
+      if (job.status !== 'done' && outputFilename) removeExportFile(outputFilename);
     }
   }
 
@@ -459,13 +455,7 @@ export function createAudioExports({
       error.status = 409;
       throw error;
     }
-    const normalized = normalizeOptions(rawOptions);
-    if (normalized.error) {
-      const error = new Error(normalized.error);
-      error.status = 400;
-      throw error;
-    }
-    const options = normalized.options;
+    const options = normalizeOptions(rawOptions).options;
     const { clips, missing } = collect(options);
     const createdAt = new Date().toISOString();
     const job = {

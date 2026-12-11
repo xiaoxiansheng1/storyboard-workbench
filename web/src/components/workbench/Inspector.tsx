@@ -54,6 +54,9 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
 
   const fileRef = useRef<HTMLInputElement>(null);
   const videoFileRef = useRef<HTMLInputElement>(null);
+  // 失焦自动保存和点「生成首帧」可能同时触发，用 ref 复用同一次保存，避免重复提交或互相打断
+  const pendingSave = useRef<Promise<boolean> | null>(null);
+  const nodeIdRef = useRef(node?.id);
   const [uploading, setUploading] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
 
@@ -75,6 +78,7 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
 
   useEffect(() => {
     if (!node) return;
+    nodeIdRef.current = node.id;
     setForm(fields(node.data));
     setTab(config?.promptLang === 'en' ? 'en' : 'zh');
     setNegTab(config?.promptLang === 'en' ? 'en' : 'zh');
@@ -120,10 +124,32 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
   const working = busy || submitting;
   const showVideo = mediaTab === 'video' && Boolean(video);
 
+  const save = async () => {
+    if (pendingSave.current) return pendingSave.current;
+    if (!dirty) return false;
+    const id = node.id;
+    const task = (async () => {
+      try {
+        const ok = await patchNode(id, { ...form });
+        // 保存期间可能已经切到别的镜头，此时不能再拿旧数据覆盖当前编辑器
+        if (!ok && nodeIdRef.current === id) setForm(fields(data));
+        return ok;
+      } finally {
+        pendingSave.current = null;
+      }
+    })();
+    pendingSave.current = task;
+    return task;
+  };
+
   const submit = async () => {
-    if (working || dirty || needsKey) return;
+    if (working || needsKey) return;
     setSubmitting(true);
     try {
+      if (dirty) {
+        const ok = await save();
+        if (!ok) return;
+      }
       await generate(node.id, { n: 1, force: true });
     } finally {
       setSubmitting(false);
@@ -358,7 +384,7 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
             type="button"
             variant="primary"
             block
-            disabled={working || dirty || needsKey}
+            disabled={working || needsKey}
             aria-busy={working}
             onClick={() => void submit()}
           >
@@ -409,6 +435,7 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
             spellCheck={false}
             value={promptValue}
             onChange={setField(tab === 'en' ? 'promptEn' : 'promptZh')}
+            onBlur={() => void save()}
           />
         </section>
 
@@ -421,6 +448,7 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
             rows={2}
             value={form.caption}
             onChange={setField('caption')}
+            onBlur={() => void save()}
           />
         </section>
 
@@ -449,6 +477,7 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
                 rows={4}
                 value={negativeEditValue}
                 onChange={setField(negTab === 'en' ? 'negativeEn' : 'negativeZh')}
+                onBlur={() => void save()}
                 spellCheck={false}
               />
             </div>
@@ -469,21 +498,6 @@ export function ShotInspector({ node }: { node: { id: string; data: ShotData } }
           </CollapsibleContent>
         </Collapsible>
       </div>
-
-      <footer className="inspector-foot">
-        {dirty && <span className="foot-note warn">有未保存修改</span>}
-        <Button type="button" disabled={!dirty} onClick={() => setForm(fields(data))}>
-          还原
-        </Button>
-        <Button
-          type="button"
-          variant="primary"
-          disabled={!dirty}
-          onClick={() => void patchNode(node.id, { ...form })}
-        >
-          保存修改
-        </Button>
-      </footer>
     </aside>
   );
 }

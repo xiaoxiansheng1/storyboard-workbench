@@ -1,10 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { clock } from './utils/format';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import type { AudioCandidate } from './types';
-
-type AudioRef = { readonly current: HTMLAudioElement | null };
-type ElementRef = { readonly current: HTMLElement | null };
 
 const peakCache = new Map<string, Promise<number[]>>();
 
@@ -99,45 +95,4 @@ export function useWaveform(
     if (!peaks.length) return waveform(seed, count);
     return resample(peaks, count).map((value) => 14 + value * 86);
   }, [peaks, count, seed]);
-}
-
-export function useAudioProgress(options: {
-  audioRef: AudioRef;
-  trackRef: ElementRef;
-  timeRef: ElementRef;
-  duration: number;
-  playing: boolean;
-  showTotal?: boolean;
-}): () => void {
-  const { audioRef, trackRef, timeRef, duration, playing, showTotal = true } = options;
-
-  const paint = useCallback(() => {
-    const audio = audioRef.current;
-    const track = trackRef.current;
-    if (!audio) return;
-    const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
-    const ratio = total > 0 ? Math.min(1, Math.max(0, audio.currentTime / total)) : 0;
-    track?.style.setProperty('--audio-progress', `${(ratio * 100).toFixed(3)}%`);
-    if (timeRef.current && total > 0) {
-      timeRef.current.textContent = showTotal
-        ? `${clock(audio.currentTime)} / ${clock(total)}`
-        : clock(audio.currentTime);
-    }
-  }, [audioRef, trackRef, timeRef, duration, showTotal]);
-
-  useEffect(() => {
-    if (!playing) {
-      paint();
-      return;
-    }
-    let raf = 0;
-    const tick = () => {
-      paint();
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, paint]);
-
-  return paint;
 }

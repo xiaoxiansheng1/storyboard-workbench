@@ -30,6 +30,7 @@ import {
 } from './settings.mjs';
 import { hashPrompt } from './hash.mjs';
 import { roundTo } from './utils/num.mjs';
+import { normalizeProbeUrl } from './utils/url.mjs';
 import { extFromMime, pruneAssets, saveAsset, sniffExt } from './assets.mjs';
 import { Usage } from './usage.mjs';
 import { audioPeaks, extractPoster, probeVideo, probeAudio } from './video.mjs';
@@ -244,6 +245,8 @@ function providerHasKey(provider) {
 }
 
 const clients = new Set();
+// 每条连接常驻一个 socket 和一个心跳定时器，不设上限时泄漏的标签页会一直占着
+const MAX_SSE_CLIENTS = 32;
 function broadcast(payload) {
   const line = `data: ${JSON.stringify(payload)}\n\n`;
   for (const res of clients) {
@@ -541,7 +544,8 @@ app.patch('/api/settings', (req, res) => {
   if (patch.volcConcurrency !== undefined) {
     config.audio.volcengine.concurrency = patch.volcConcurrency;
   }
-  if (patch.volcContextText !== undefined) config.audio.volcengine.contextText = patch.volcContextText;
+  if (patch.volcContextText !== undefined)
+    config.audio.volcengine.contextText = patch.volcContextText;
   for (const key of Object.keys(SETTING_LIMITS)) {
     if (patch[key] !== undefined) config[key] = patch[key];
   }
@@ -560,10 +564,9 @@ app.patch('/api/settings', (req, res) => {
 });
 
 app.get('/api/audio/health', async (req, res) => {
-  const raw = typeof req.query.baseUrl === 'string' ? req.query.baseUrl.trim() : '';
-  const baseUrl = raw ? raw.replace(/\/+$/, '') : config.audio.baseUrl;
-  if (raw && !/^https?:\/\//i.test(raw)) {
-    res.status(400).json({ ok: false, baseUrl, error: '地址需以 http:// 或 https:// 开头' });
+  const { baseUrl, error } = normalizeProbeUrl(req.query.baseUrl, config.audio.baseUrl);
+  if (error) {
+    res.status(400).json({ ok: false, baseUrl, error });
     return;
   }
   res.json({ ...(await getAudioProviderByName('indextts').health(baseUrl)), baseUrl });
@@ -575,10 +578,9 @@ app.post('/api/audio/test', async (req, res) => {
     ? body.provider
     : audioProviderName();
   if (targetProvider === 'indextts') {
-    const raw = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
-    const baseUrl = raw ? raw.replace(/\/+$/, '') : config.audio.baseUrl;
-    if (raw && !/^https?:\/\//i.test(raw)) {
-      res.status(400).json({ ok: false, provider: 'indextts', baseUrl, error: '地址需以 http:// 或 https:// 开头' });
+    const { baseUrl, error } = normalizeProbeUrl(body.baseUrl, config.audio.baseUrl);
+    if (error) {
+      res.status(400).json({ ok: false, provider: 'indextts', baseUrl, error });
       return;
     }
     res.json({
@@ -816,6 +818,10 @@ app.delete('/api/voice', (req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
+  if (clients.size >= MAX_SSE_CLIENTS) {
+    res.status(503).json({ error: '事件连接数已达上限，请关闭多余的页面后重试' });
+    return;
+  }
   res.set({
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
@@ -1514,28 +1520,8 @@ projectRouter.patch('/audio/nodes/:id', (req, res) => {
       node.data.textHash = hashAudio(text);
     }
   }
-  if (typeof body.speaker === 'string') {
-    node.data.speaker = body.speaker.trim();
-  }
-  if (typeof body.contextText === 'string') {
-    node.data.contextText = body.contextText.trim();
-  }
   store.save();
   res.json({ node });
-});
-
-projectRouter.delete('/audio/nodes/:id', (req, res) => {
-  const node = findAudioNode(req, res);
-  if (!node) return;
-  const { store } = req.project;
-  store.data.edges = store.data.edges.filter(
-    (edge) => edge.source !== node.id && edge.target !== node.id,
-  );
-  store.removeNode(node.id);
-  fs.rmSync(path.join(store.assetsDir, node.id), { recursive: true, force: true });
-  const nodes = renumberAudio(store.data.nodes);
-  store.save();
-  res.json({ ok: true, removed: node.id, nodes, edges: store.data.edges });
 });
 
 projectRouter.put('/audio/links', (req, res) => {

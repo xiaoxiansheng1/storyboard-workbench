@@ -1,47 +1,22 @@
-import { spawn } from 'node:child_process';
 import { roundTo } from './utils/num.mjs';
+import { runProcess } from './utils/process.mjs';
 
-function runTool(bin, args, timeoutMs = 30000) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { windowsHide: true });
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on('data', (chunk) => {
-      stderr = `${stderr}${chunk.toString()}`.slice(-2000);
-    });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          error.code === 'ENOENT'
-            ? `未找到 ${bin}，请安装 ffmpeg 后重试或设置 FFMPEG_PATH / FFPROBE_PATH`
-            : error.message,
-        ),
-      );
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error('读取视频信息超时'));
-        return;
-      }
-      if (code === 0) {
-        resolve(stdout);
-        return;
-      }
-      reject(
-        new Error(stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `${bin} 退出码 ${code}`),
-      );
-    });
-  });
+async function runTool(bin, args, timeoutMs = 30000) {
+  const result = await runProcess(bin, args, { timeoutMs, collectStdout: true });
+  if (result.error) {
+    throw new Error(
+      result.error.code === 'ENOENT'
+        ? `未找到 ${bin}，请安装 ffmpeg 后重试或设置 FFMPEG_PATH / FFPROBE_PATH`
+        : result.error.message,
+    );
+  }
+  if (result.timedOut) throw new Error('读取视频信息超时');
+  if (!result.ok) {
+    throw new Error(
+      result.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `${bin} 退出码 ${result.code}`,
+    );
+  }
+  return result.stdout;
 }
 
 export async function probeVideo(ffprobePath, file) {
@@ -111,68 +86,41 @@ export async function probeAudio(ffprobePath, file) {
   };
 }
 
-export function audioPeaks(ffmpegPath, file, count = 180) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      ffmpegPath,
-      ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
-      { windowsHide: true },
+export async function audioPeaks(ffmpegPath, file, count = 180) {
+  const result = await runProcess(
+    ffmpegPath,
+    ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
+    { timeoutMs: 60000, collectStdoutBuffer: true, stderrLimit: 1000 },
+  );
+  if (result.error) {
+    throw new Error(
+      result.error.code === 'ENOENT'
+        ? `未找到 ${ffmpegPath}，请安装 ffmpeg 后重试或设置 FFMPEG_PATH`
+        : result.error.message,
     );
-    const chunks = [];
-    let stderr = '';
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, 60000);
-    child.stdout.on('data', (chunk) => chunks.push(chunk));
-    child.stderr.on('data', (chunk) => {
-      stderr = `${stderr}${chunk.toString()}`.slice(-1000);
-    });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          error.code === 'ENOENT'
-            ? `未找到 ${ffmpegPath}，请安装 ffmpeg 后重试或设置 FFMPEG_PATH`
-            : error.message,
-        ),
-      );
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error('读取音频波形超时'));
-        return;
-      }
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || `ffmpeg 退出码 ${code}`));
-        return;
-      }
-      const buffer = Buffer.concat(chunks);
-      const total = Math.floor(buffer.length / 2);
-      if (!total) {
-        resolve([]);
-        return;
-      }
-      const bucket = Math.max(1, Math.floor(total / count));
-      const raw = [];
-      let max = 0;
-      for (let index = 0; index < count; index += 1) {
-        const start = index * bucket;
-        const end = Math.min(total, start + bucket);
-        let sum = 0;
-        for (let i = start; i < end; i += 1) {
-          const value = buffer.readInt16LE(i * 2) / 32768;
-          sum += value * value;
-        }
-        const rms = Math.sqrt(sum / Math.max(1, end - start));
-        raw.push(rms);
-        if (rms > max) max = rms;
-      }
-      resolve(max ? raw.map((value) => roundTo(Math.pow(value / max, 0.6), 3)) : []);
-    });
-  });
+  }
+  if (result.timedOut) throw new Error('读取音频波形超时');
+  if (!result.ok) throw new Error(result.stderr.trim() || `ffmpeg 退出码 ${result.code}`);
+
+  const buffer = result.stdoutBuffer;
+  const total = Math.floor(buffer.length / 2);
+  if (!total) return [];
+  const bucket = Math.max(1, Math.floor(total / count));
+  const raw = [];
+  let max = 0;
+  for (let index = 0; index < count; index += 1) {
+    const start = index * bucket;
+    const end = Math.min(total, start + bucket);
+    let sum = 0;
+    for (let i = start; i < end; i += 1) {
+      const value = buffer.readInt16LE(i * 2) / 32768;
+      sum += value * value;
+    }
+    const rms = Math.sqrt(sum / Math.max(1, end - start));
+    raw.push(rms);
+    if (rms > max) max = rms;
+  }
+  return max ? raw.map((value) => roundTo(Math.pow(value / max, 0.6), 3)) : [];
 }
 
 export async function extractPoster(ffmpegPath, file, output, atSec) {

@@ -197,6 +197,9 @@ export function AudioAddDialog() {
       try {
         const res = await splitAudioText(rawText, chunkChars);
         chunks = res?.chunks || [];
+      } catch {
+        // 拆分失败已经由 store 提示，这里不能让它变成未处理拒绝
+        return;
       } finally {
         setSplitting(false);
       }

@@ -44,6 +44,9 @@ export function TaskCenter() {
   const focusNode = useWorkbench((s) => s.focusNode);
   const generate = useWorkbench((s) => s.generate);
   const generateAudio = useWorkbench((s) => s.generateAudio);
+  const batchNodes = useWorkbench((s) => s.batchNodes);
+  const batchAudio = useWorkbench((s) => s.batchAudio);
+  const maxBatch = useWorkbench((s) => s.project?.config.maxBatch);
   const exportJob = useWorkbench((s) => s.exportJob);
   const audioExportJob = useWorkbench((s) => s.audioExportJob);
   const cancelExport = useWorkbench((s) => s.cancelExport);
@@ -93,8 +96,8 @@ export function TaskCenter() {
     [nodes],
   );
 
-  const active = tasks.filter((task) => isActive(task.status));
-  const failed = tasks.filter((task) => task.status === 'error');
+  const active = useMemo(() => tasks.filter((task) => isActive(task.status)), [tasks]);
+  const failed = useMemo(() => tasks.filter((task) => task.status === 'error'), [tasks]);
 
   const activeKey = active.map((task) => task.id).join(',');
 
@@ -187,8 +190,17 @@ export function TaskCenter() {
     else void generate(task.id, { force: true });
   };
 
+  // 走批量接口而不是逐个请求：后端一次入队、一次广播，失败数多时不会打出几十个请求
   const retryAll = () => {
-    for (const task of failed) retry(task);
+    const limit = Math.max(1, maxBatch || 50);
+    const shots = failed.filter((task) => task.kind === 'shot').map((task) => task.id);
+    const audios = failed.filter((task) => task.kind === 'audio').map((task) => task.id);
+    for (let i = 0; i < shots.length; i += limit) {
+      void batchNodes(shots.slice(i, i + limit), true, { keepSelection: true });
+    }
+    for (let i = 0; i < audios.length; i += limit) {
+      void batchAudio(audios.slice(i, i + limit), true, { keepSelection: true });
+    }
   };
 
   return (

@@ -132,6 +132,7 @@ test('流式 Chunked JSON 跨分片拼接 base64 音频并在 code=20000000 结�
 
   try {
     const provider = createVolcengineTTSProvider(makeConfig());
+    // 节点上残留的老字段（speaker / contextText）应被忽略，参数全部来自全局配置
     const node = {
       data: {
         textHash: 'h1',
@@ -143,14 +144,12 @@ test('流式 Chunked JSON 跨分片拼接 base64 音频并在 code=20000000 结�
 
     assert.equal(capturedUrl, VOLC_DEFAULT_ENDPOINT);
     assert.equal(capturedHeaders['X-Api-Key'], 'test-volc-key');
-    assert.equal(capturedBody.req_params.speaker, 'zh_male_node_override');
-    assert.deepEqual(JSON.parse(capturedBody.req_params.additions), {
-      context_texts: ['更低沉缓慢地朗读'],
-    });
+    assert.equal(capturedBody.req_params.speaker, 'zh_female_vv_uranus_bigtts');
+    assert.equal('additions' in capturedBody.req_params, false);
     assert.equal(result.mime, 'audio/mpeg');
     assert.equal(result.ext, 'mp3');
     assert.deepEqual(result.data, Buffer.concat([part1, part2]));
-    assert.equal(result.meta.speaker, 'zh_male_node_override');
+    assert.equal(result.meta.speaker, 'zh_female_vv_uranus_bigtts');
     assert.equal(result.meta.textWords, 8);
     assert.equal(result.meta.logid, 'log-abc-123');
   } finally {
@@ -211,19 +210,23 @@ test('ogg_opus 格式自动锁定采样率为 48000 Hz 且 test() 返回试听 D
   }
 });
 
-test('signatureFor 会响应单节点 speaker 与 contextText 覆盖变化', () => {
-  const provider = createVolcengineTTSProvider(makeConfig());
-  const baseNode = { data: { textHash: 'h1', speaker: '', contextText: '' } };
-  const speakerNode = { data: { textHash: 'h1', speaker: 'custom_voice', contextText: '' } };
-  const contextNode = { data: { textHash: 'h1', speaker: '', contextText: '加快语速' } };
+test('signatureFor 忽略节点级遗留字段，只随全局配置变化', () => {
+  const config = makeConfig();
+  const provider = createVolcengineTTSProvider(config);
+  const baseNode = { data: { textHash: 'h1' } };
+  const legacyNode = {
+    data: { textHash: 'h1', speaker: 'custom_voice', contextText: '加快语速' },
+  };
 
   const sigBase = provider.signatureFor({ node: baseNode });
-  const sigSpeaker = provider.signatureFor({ node: speakerNode });
-  const sigContext = provider.signatureFor({ node: contextNode });
+  assert.equal(provider.signatureFor({ node: legacyNode }), sigBase);
 
+  config.audio.volcengine.speaker = 'zh_male_other_bigtts';
+  const sigSpeaker = provider.signatureFor({ node: baseNode });
   assert.notEqual(sigBase, sigSpeaker);
-  assert.notEqual(sigBase, sigContext);
-  assert.notEqual(sigSpeaker, sigContext);
+
+  config.audio.volcengine.contextText = '加快语速';
+  assert.notEqual(sigSpeaker, provider.signatureFor({ node: baseNode }));
 });
 
 test('buildGetVoiceRequest 正确区分标准 speaker_id 与后付费 custom_speaker_id', () => {

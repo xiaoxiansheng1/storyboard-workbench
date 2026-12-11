@@ -9,9 +9,10 @@ import { fileTimestamp, dayKey } from '../utils/time.mjs';
 import { newId } from '../utils/id.mjs';
 import { sha1Short } from '../utils/digest.mjs';
 import { messageOf, errorText } from '../utils/message.mjs';
-import { delay, isRetryable, withRetry } from '../utils/retry.mjs';
+import { abortableDelay, delay, isRetryable, shouldRetry, withRetry } from '../utils/retry.mjs';
 import { readJsonSafe, writeJsonAtomic } from '../utils/json-file.mjs';
 import { parseCsv } from '../utils/csv.mjs';
+import { normalizeProbeUrl } from '../utils/url.mjs';
 
 test('roundTo 按位数四舍五入', () => {
   assert.equal(roundTo(1.2345, 2), 1.23);
@@ -131,6 +132,54 @@ test('delay 至少等待指定毫秒', async () => {
   const start = Date.now();
   await delay(30);
   assert.ok(Date.now() - start >= 25);
+});
+
+test('abortableDelay 正常到点、已中止与中途中止都会拒绝', async () => {
+  await abortableDelay(0);
+  const start = Date.now();
+  await abortableDelay(30);
+  assert.ok(Date.now() - start >= 25);
+
+  await assert.rejects(abortableDelay(1000, AbortSignal.abort()), /已取消/);
+
+  const controller = new AbortController();
+  const pending = abortableDelay(5000, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, /已取消/);
+});
+
+test('shouldRetry 致命优先、瞬时兜底', () => {
+  const fatal = /未配置/;
+  assert.ok(shouldRetry(new Error('HTTP 503: unavailable'), { fatal }));
+  assert.ok(shouldRetry(new Error('生成超时（600 秒）'), { fatal }));
+  assert.ok(shouldRetry(new Error('请求被限流'), { fatal }));
+  assert.ok(shouldRetry(new Error('[50000001] 服务繁忙'), { fatal, transient: /\[5\d{7}\]/ }));
+  assert.ok(shouldRetry(Object.assign(new Error('slow'), { name: 'TimeoutError' })));
+  assert.ok(!shouldRetry(new Error('未配置 API Key'), { fatal }));
+  assert.ok(!shouldRetry(new Error('响应格式无法识别'), { fatal }));
+  assert.ok(!shouldRetry(null));
+});
+
+test('normalizeProbeUrl 只放行 http(s)，屏蔽凭据与元数据地址', () => {
+  assert.deepEqual(normalizeProbeUrl('', 'http://127.0.0.1:8000/'), {
+    baseUrl: 'http://127.0.0.1:8000',
+    error: null,
+  });
+  assert.deepEqual(normalizeProbeUrl(undefined, 'https://tts/api'), {
+    baseUrl: 'https://tts/api',
+    error: null,
+  });
+  assert.deepEqual(normalizeProbeUrl('https://tts.example.com/api/', ''), {
+    baseUrl: 'https://tts.example.com/api',
+    error: null,
+  });
+  assert.match(normalizeProbeUrl('not a url', '').error, /http:\/\//);
+  assert.match(normalizeProbeUrl('ftp://host/x', '').error, /http:\/\//);
+  assert.match(normalizeProbeUrl('http://user:pw@host', '').error, /账号密码/);
+  assert.match(normalizeProbeUrl('http://169.254.169.254/latest', '').error, /不允许/);
+  assert.match(normalizeProbeUrl('http://[fd00:ec2::254]/', '').error, /不允许/);
+  assert.match(normalizeProbeUrl('http://metadata.google.internal', '').error, /不允许/);
+  assert.equal(normalizeProbeUrl('http://localhost:9123', '').error, null);
 });
 
 test('readJsonSafe 损坏文件回退、map 抛错回退', () => {

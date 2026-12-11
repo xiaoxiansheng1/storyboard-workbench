@@ -16,8 +16,6 @@ function makeJobs({ voice = VOICE, provider = {}, config, nodeOverrides = {} } =
     data: {
       text: '第一句。',
       textHash: 'hash-1',
-      speaker: '',
-      contextText: '',
       run: {
         status: 'done',
         candidates: [{ id: 'c1' }],
@@ -66,7 +64,7 @@ test('没有参考音频时拒绝批量配音', () => {
   jobs.close();
 });
 
-test('豆包语音无需本地参考音频即可入队，且修改节点覆盖音色后自动重新入队', () => {
+test('豆包语音无需本地参考音频即可入队，且修改全局音色后自动重新入队', () => {
   const config = {
     audio: {
       concurrency: 0,
@@ -105,8 +103,8 @@ test('豆包语音无需本地参考音频即可入队，且修改节点覆盖�
   node.data.run.signature = provider.signatureFor({ node });
   assert.deepEqual(jobs.enqueue(['audio-01']), { queued: 0, skipped: 1 });
 
-  // 修改单节点覆盖音色 -> 签名变化 -> 重新入队
-  node.data.speaker = 'zh_male_other_bigtts';
+  // 修改全局音色 -> 签名变化 -> 重新入队
+  config.audio.volcengine.speaker = 'zh_male_other_bigtts';
   assert.deepEqual(jobs.enqueue(['audio-01']), { queued: 1, skipped: 0 });
   jobs.close();
 });
@@ -144,8 +142,6 @@ test('豆包语音支持多并发调度且临时网络错误自动重试一次',
         data: {
           text: `文本-${id}`,
           textHash: `h-${id}`,
-          speaker: '',
-          contextText: '',
           run: {
             status: 'idle',
             candidates: [],

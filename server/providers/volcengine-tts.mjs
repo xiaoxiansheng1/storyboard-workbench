@@ -89,7 +89,7 @@ function badRequest(message) {
   return error;
 }
 
-function resolveOptions(base = {}, override = {}, node = null) {
+function resolveOptions(base = {}, override = {}) {
   const endpoint = String(override.endpoint ?? base.endpoint ?? VOLC_DEFAULT_ENDPOINT)
     .trim()
     .replace(/\/+$/, '') || VOLC_DEFAULT_ENDPOINT;
@@ -99,9 +99,7 @@ function resolveOptions(base = {}, override = {}, node = null) {
     VOLC_RESOURCE_IDS,
     'seed-tts-2.0',
   );
-  const nodeSpeaker = typeof node?.data?.speaker === 'string' ? node.data.speaker.trim() : '';
-  const globalSpeaker = String(override.speaker ?? base.speaker ?? '').trim();
-  const speaker = nodeSpeaker || globalSpeaker;
+  const speaker = String(override.speaker ?? base.speaker ?? '').trim();
   const model = String(override.model ?? base.model ?? '').trim();
   const format = normalizeChoice(
     String(override.format ?? base.format ?? 'mp3').trim().toLowerCase(),
@@ -138,10 +136,7 @@ function resolveOptions(base = {}, override = {}, node = null) {
     VOLC_RANGES.pitch[1],
     0,
   );
-  const nodeContext =
-    typeof node?.data?.contextText === 'string' ? node.data.contextText.trim() : '';
-  const globalContext = String(override.contextText ?? base.contextText ?? '').trim();
-  const contextText = nodeContext || globalContext;
+  const contextText = String(override.contextText ?? base.contextText ?? '').trim();
   const timeoutMs = Math.max(15000, Number(override.timeoutMs ?? base.timeoutMs) || 120000);
 
   return {
@@ -300,18 +295,18 @@ async function readChunkedStream(res, logid) {
 export function createVolcengineTTSProvider(config) {
   const volcConfig = () => config.audio?.volcengine || {};
 
-  function validateReady({ node } = {}) {
-    const opts = resolveOptions(volcConfig(), {}, node);
+  function validateReady() {
+    const opts = resolveOptions(volcConfig());
     if (!opts.apiKey) {
       throw badRequest('未配置豆包语音 API Key，请先在「系统设置 → 语音合成」里填写');
     }
     if (!opts.speaker) {
-      throw badRequest('未配置豆包音色 ID，请先在「系统设置 → 语音合成」或节点中填写');
+      throw badRequest('未配置豆包音色 ID，请先在「系统设置 → 语音合成」里填写');
     }
   }
 
   function signatureFor({ node }) {
-    const opts = resolveOptions(volcConfig(), {}, node);
+    const opts = resolveOptions(volcConfig());
     const effectiveModel = opts.resourceId === 'seed-icl-2.0' ? opts.model : '';
     const effectiveContext = opts.resourceId === 'seed-tts-2.0' ? opts.contextText : '';
     return [
@@ -330,16 +325,16 @@ export function createVolcengineTTSProvider(config) {
     ].join('|');
   }
 
-  async function synthesize({ text, node, override = {}, signal }) {
+  async function synthesize({ text, override = {}, signal }) {
     const cleanText = String(text || '').trim();
     if (!cleanText) throw badRequest('文本为空，无法合成语音');
 
-    const opts = resolveOptions(volcConfig(), override, node);
+    const opts = resolveOptions(volcConfig(), override);
     if (!opts.apiKey) {
       throw badRequest('未配置豆包语音 API Key，请先在「系统设置 → 语音合成」里填写');
     }
     if (!opts.speaker) {
-      throw badRequest('未配置豆包音色 ID，请先在「系统设置 → 语音合成」或节点中填写');
+      throw badRequest('未配置豆包音色 ID，请先在「系统设置 → 语音合成」里填写');
     }
 
     const { headers, body } = buildVolcengineRequest(cleanText, opts);
@@ -383,8 +378,8 @@ export function createVolcengineTTSProvider(config) {
     };
   }
 
-  async function generate({ text, node, signal }) {
-    return synthesize({ text, node, signal });
+  async function generate({ text, signal }) {
+    return synthesize({ text, signal });
   }
 
   async function test(override = {}, signal) {

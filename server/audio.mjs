@@ -1,6 +1,5 @@
 import { newId } from './utils/id.mjs';
 import { sha1Short } from './utils/digest.mjs';
-import { roundTo } from './utils/num.mjs';
 
 const CHUNK_MIN = 20;
 const CHUNK_MAX = 500;
@@ -32,8 +31,9 @@ export function normalizeAudioData(data = {}) {
   data.text = typeof data.text === 'string' ? data.text : '';
   data.textHash = data.textHash || hashAudio(data.text);
   data.no = Number.isFinite(Number(data.no)) ? Math.max(1, Math.trunc(Number(data.no))) : 1;
-  data.speaker = typeof data.speaker === 'string' ? data.speaker.trim() : '';
-  data.contextText = typeof data.contextText === 'string' ? data.contextText.trim() : '';
+  // 节点级音色/语音指令覆盖已下线：老项目里的遗留字段在加载时清掉，统一走全局配置
+  delete data.speaker;
+  delete data.contextText;
   data.run = { ...emptyAudioRun(), ...(data.run || {}) };
   if (!Array.isArray(data.run.candidates)) data.run.candidates = [];
   return data;
@@ -271,8 +271,4 @@ export function splitAudioText(raw, chunkChars = CHUNK_DEFAULT) {
   }
   if (current) chunks.push(current);
   return chunks.map((item) => item.trim()).filter(Boolean);
-}
-
-export function mediaSeconds(value) {
-  return roundTo(Math.max(0, Number(value) || 0), 3);
 }

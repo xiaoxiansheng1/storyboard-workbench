@@ -84,8 +84,6 @@ export interface AudioData extends Record<string, unknown> {
   no: number;
   text: string;
   textHash: string;
-  speaker?: string;
-  contextText?: string;
   createdAt?: string;
   run: AudioRun;
 }
@@ -201,11 +199,6 @@ export interface AudioTestResult {
 export interface AudioSplitResponse {
   chunks: string[];
   chars: number;
-}
-
-export interface AudioImportResponse {
-  project: Project;
-  stats: { count: number; chars: number; sourceFile: string | null };
 }
 
 export type AudioFormat = 'mp3' | 'wav';

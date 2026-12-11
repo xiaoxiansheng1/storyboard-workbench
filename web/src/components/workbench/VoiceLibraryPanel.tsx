@@ -33,7 +33,7 @@ interface VoiceLibraryPanelProps {
   uploadingVoice: boolean;
   voiceFileRef: RefObject<HTMLInputElement>;
   onPickVoice: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
-  onDropVoice: () => Promise<void>;
+  onDropVoice: () => void;
 }
 
 export function VoiceLibraryPanel({
@@ -97,6 +97,8 @@ export function VoiceLibraryPanel({
           });
         }
       }
+    } catch {
+      // store 动作已经提示过失败，这里只兜住未处理的拒绝
     } finally {
       setAddingVoice(false);
     }
@@ -118,13 +120,19 @@ export function VoiceLibraryPanel({
           url: info.demoAudio,
         });
       }
+    } catch {
+      // store 动作已经提示过失败，这里只兜住未处理的拒绝
     } finally {
       setQueryingVoiceId(null);
     }
   };
 
   const handleRemove = async (id: string) => {
-    await onRemoveVolcVoice(id);
+    try {
+      await onRemoveVolcVoice(id);
+    } catch {
+      // 同上：移除失败由 store 提示，不能让它变成未处理拒绝
+    }
     if (demoPreview?.speakerId === id) setDemoPreview(null);
   };
 
@@ -176,7 +184,7 @@ export function VoiceLibraryPanel({
                 className="voice-remove"
                 title="移除参考音色"
                 aria-label="移除参考音色"
-                onClick={() => void onDropVoice()}
+                onClick={onDropVoice}
               >
                 <Trash2 size={13} />
               </Button>

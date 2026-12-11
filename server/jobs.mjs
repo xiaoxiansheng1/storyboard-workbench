@@ -3,12 +3,11 @@ import { pruneAssets, saveAsset } from './assets.mjs';
 import { buildPrompt } from './prompt.mjs';
 import { createNodeJobQueue } from './job-queue.mjs';
 import { clampInt } from './utils/num.mjs';
+import { abortableDelay, shouldRetry } from './utils/retry.mjs';
 
 const RETRY_DELAY_MS = 1200;
 const FATAL =
   /未配置|未找到|401|402|403|unauthorized|invalid.{0,20}key|提示词为空|上限|已删除|不存在/i;
-
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 节点目录里除了候选图，还可能有镜头视频和它的海报
 function keptFiles(node) {
@@ -117,9 +116,14 @@ export function createJobs({
         };
       } catch (error) {
         lastError = error;
-        const message = String(error?.message || error);
-        if (attempt > 0 || FATAL.test(message) || job.controller.signal.aborted) break;
-        await delay(RETRY_DELAY_MS);
+        if (attempt > 0 || job.controller.signal.aborted || !shouldRetry(error, { fatal: FATAL })) {
+          break;
+        }
+        try {
+          await abortableDelay(RETRY_DELAY_MS, job.controller.signal);
+        } catch {
+          break; // 等待期间被取消，不再重试
+        }
       }
     }
     return { result: null, error: lastError };

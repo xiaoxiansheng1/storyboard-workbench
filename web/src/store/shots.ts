@@ -10,13 +10,17 @@ export interface ShotsSlice {
     nodeId: string,
     options?: { n?: number; force?: boolean; seed?: number },
   ) => Promise<void>;
-  patchNode: (nodeId: string, patch: Record<string, unknown>) => Promise<void>;
+  patchNode: (nodeId: string, patch: Record<string, unknown>) => Promise<boolean>;
   selectCandidate: (nodeId: string, candidateId: string) => Promise<void>;
   uploadImage: (nodeId: string, file: File) => Promise<void>;
   uploadVideo: (nodeId: string, file: File) => Promise<void>;
   removeVideo: (nodeId: string) => Promise<void>;
   clearRun: (nodeId: string) => Promise<void>;
-  batchNodes: (nodeIds: string[], force?: boolean) => Promise<void>;
+  batchNodes: (
+    nodeIds: string[],
+    force?: boolean,
+    options?: { keepSelection?: boolean },
+  ) => Promise<void>;
 }
 
 export const createShotsSlice: SliceCreator<ShotsSlice> = (set, get) => ({
@@ -57,8 +61,10 @@ export const createShotsSlice: SliceCreator<ShotsSlice> = (set, get) => ({
       });
       set({ nodes: patchNodeList(get().nodes, res.node) });
       get().notify('已保存', 'success');
+      return true;
     } catch (error) {
       get().notify(`保存失败：${errorMessage(error)}`, 'error');
+      return false;
     }
   },
 
@@ -122,8 +128,9 @@ export const createShotsSlice: SliceCreator<ShotsSlice> = (set, get) => ({
     }
   },
 
-  batchNodes: async (nodeIds, force = false) => {
+  batchNodes: async (nodeIds, force = false, options = {}) => {
     if (!nodeIds.length) return;
+    const keepSelection = Boolean(options.keepSelection);
     try {
       set({ batchBusy: true });
       const res = await api<{ queued: number; skipped: number; total: number }>(
@@ -131,8 +138,11 @@ export const createShotsSlice: SliceCreator<ShotsSlice> = (set, get) => ({
         { method: 'POST', body: JSON.stringify({ nodeIds, n: 1, force }) },
       );
       if (res.queued) {
-        set({ batchOpen: false });
-        get().clearSelection();
+        // 任务中心重试时不希望把选择和批量弹框一起收掉
+        if (!keepSelection) {
+          set({ batchOpen: false });
+          get().clearSelection();
+        }
         get().notify(
           `已加入队列 ${res.queued} 个镜头${res.skipped ? `，跳过 ${res.skipped} 个` : ''}`,
         );

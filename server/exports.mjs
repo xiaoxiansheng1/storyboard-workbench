@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { roundTo } from './utils/num.mjs';
 import { fileTimestamp } from './utils/time.mjs';
 import { messageOf } from './utils/message.mjs';
+import { runProcess } from './utils/process.mjs';
 import { createExportRunner } from './export-runner.mjs';
 
 function normalizeOptions(raw = {}) {
@@ -73,6 +73,7 @@ export function createExports({
     ensureAlive,
     runFfmpeg,
     killChildren,
+    removeExportFile,
     isBusy,
     begin,
     cancel,
@@ -94,45 +95,36 @@ export function createExports({
   let encoderChoice; // { ffmpegPath, nvenc }
 
   // 用与正式渲染完全相同的参数做一次测试编码，驱动或 preset 不支持都会走 CPU 回退
-  function detectNvenc(ffmpegPath) {
-    return new Promise((resolve) => {
-      const child = spawn(
-        ffmpegPath,
-        [
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-f',
-          'lavfi',
-          '-i',
-          'color=c=black:s=320x240:d=0.2',
-          '-frames:v',
-          '2',
-          '-c:v',
-          'h264_nvenc',
-          '-preset',
-          'p5',
-          '-rc',
-          'vbr',
-          '-cq',
-          '20',
-          '-b:v',
-          '0',
-          '-f',
-          'null',
-          '-',
-        ],
-        { windowsHide: true },
-      );
-      let settled = false;
-      const finishDetect = (ok) => {
-        if (settled) return;
-        settled = true;
-        resolve(ok);
-      };
-      child.on('error', () => finishDetect(false));
-      child.on('close', (code) => finishDetect(code === 0));
-    });
+  async function detectNvenc(ffmpegPath) {
+    const result = await runProcess(
+      ffmpegPath,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=320x240:d=0.2',
+        '-frames:v',
+        '2',
+        '-c:v',
+        'h264_nvenc',
+        '-preset',
+        'p5',
+        '-rc',
+        'vbr',
+        '-cq',
+        '20',
+        '-b:v',
+        '0',
+        '-f',
+        'null',
+        '-',
+      ],
+      { stderrLimit: 0 },
+    );
+    return result.ok;
   }
 
   async function pickEncoder(ffmpegPath) {
@@ -360,6 +352,7 @@ export function createExports({
 
     const inputFlags = withMotion ? [] : ['-loop', '1'];
     const tmp = path.join(dir, `.tmp-${job.id}`);
+    let outputFilename = null;
     try {
       ensureAlive(run);
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -514,6 +507,7 @@ export function createExports({
 
       ensureAlive(run);
       const filename = `storyboard-${fileTimestamp(new Date(job.createdAt))}-${job.id.slice(-4)}.mp4`;
+      outputFilename = filename;
       const output = path.join(dir, filename);
 
       if (crossfade) {
@@ -609,6 +603,8 @@ export function createExports({
       if (!run.canceled) console.error(`[export] ${job.id} 失败:`, job.error);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+      // 失败或取消时删掉半成品输出：历史里没有可下载项，留在 exports 目录只会一直占盘
+      if (job.status !== 'done' && outputFilename) removeExportFile(outputFilename);
     }
   }
 
